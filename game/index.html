@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumen Drift — Chart the Veil</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #05070f; font-family: "Segoe UI", Verdana, sans-serif; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud { position: fixed; top: 0; left: 0; right: 0; display: flex; gap: 10px; align-items: center;
+    padding: 10px 14px; color: #dfe9ff; background: linear-gradient(180deg, rgba(5,8,18,.92), rgba(5,8,18,.55) 80%, transparent);
+    font-size: 15px; pointer-events: none; z-index: 5; }
+  #hud .title { font-weight: 700; letter-spacing: 2px; color: #ffd166; font-size: 17px; margin-right: 6px; }
+  #hud .stat { background: rgba(20,32,64,.85); border: 1px solid #35507e; border-radius: 6px; padding: 4px 10px; white-space: nowrap; }
+  #hud .stat b { color: #7ee0ff; }
+  #hud .stat.warn b { color: #ff9d5c; }
+  #hud .stat.good b { color: #8dff9e; }
+  #log { position: fixed; left: 14px; bottom: 12px; width: 340px; max-height: 210px; overflow: hidden;
+    background: rgba(6,10,22,.82); border: 1px solid #2c4266; border-radius: 8px; padding: 8px 10px;
+    color: #c9d8f2; font-size: 13px; line-height: 1.45; z-index: 5; pointer-events: none; }
+  #log h3 { margin: 0 0 4px; font-size: 12px; letter-spacing: 2px; color: #ffd166; }
+  #log p { margin: 2px 0; }
+  #log .found { color: #8dff9e; }
+  #log .alert { color: #ff9d5c; }
+  #panel { position: fixed; right: 14px; bottom: 12px; width: 300px; background: rgba(6,10,22,.82);
+    border: 1px solid #2c4266; border-radius: 8px; padding: 10px 12px; color: #dfe9ff; font-size: 13px; z-index: 5; pointer-events: none; }
+  #panel h3 { margin: 0 0 4px; font-size: 12px; letter-spacing: 2px; color: #7ee0ff; }
+  #panel p { margin: 3px 0; }
+  #banner { position: fixed; left: 50%; top: 44%; transform: translate(-50%,-50%); text-align: center; color: #fff;
+    text-shadow: 0 2px 18px rgba(0,0,0,.9); z-index: 6; pointer-events: none; width: 760px; }
+  #banner h1 { font-size: 54px; margin: 0; letter-spacing: 8px; color: #ffd166; }
+  #banner p { font-size: 18px; margin: 8px 0; color: #dfe9ff; }
+  #banner .keys { font-size: 14px; color: #9db4dd; }
+  #toast { position: fixed; left: 50%; top: 84px; transform: translateX(-50%); background: rgba(10,20,44,.92);
+    border: 1px solid #ffd166; color: #ffe9a8; border-radius: 8px; padding: 8px 16px; font-size: 15px; z-index: 7;
+    display: none; pointer-events: none; }
+  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Lumen Drift: pilot the survey ship across the Veil, scan planets, manage fuel and chart the sector"></canvas>
+<div id="hud">
+  <span class="title">LUMEN DRIFT</span>
+  <span class="stat" id="st-fuel">FUEL <b>100</b></span>
+  <span class="stat" id="st-credits">CREDITS <b>40</b></span>
+  <span class="stat" id="st-time">SOL <b>1</b> · 06:00</span>
+  <span class="stat good" id="st-chart">CHART <b>0%</b></span>
+  <span class="stat" id="st-sites">SITES <b>0/12</b></span>
+  <span class="stat" id="st-hold">HOLD <b>empty</b></span>
+</div>
+<div id="log"><h3>EXPEDITION LOG</h3><div id="log-lines"></div></div>
+<div id="panel"><h3 id="panel-title">SURVEY BRIEF</h3><div id="panel-body"></div></div>
+<div id="banner"></div>
+<div id="toast"></div>
+<p id="status" role="status" aria-live="polite"></p>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
