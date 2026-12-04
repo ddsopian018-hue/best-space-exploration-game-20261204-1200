@@ -3,6 +3,8 @@
 // /output/dossier.json with the vendored make.fun library, exactly as the
 // kit's starter does. Outside the grader, MAKEFUN_OUTPUT_DIR stands in
 // for /output:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+// Deterministic by construction: the same repo always writes the same bytes,
+// so the grader's two runs match byte for byte.
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
