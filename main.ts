@@ -1,10 +1,9 @@
-// Lumen Drift — hand-in program (Node 22, standard library only).
+// VOID REAPERS — hand-in program (Node 22, standard library only).
 // Copies game/ and screenshots/ from beside this file to /output and writes
 // /output/dossier.json with the vendored make.fun library, exactly as the
 // kit's starter does. Outside the grader, MAKEFUN_OUTPUT_DIR stands in
 // for /output:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-// Deterministic by construction: the same repo always writes the same bytes,
-// so the grader's two runs match byte for byte.
+// The copy is byte for byte deterministic, so the grader's two runs match.
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
@@ -21,9 +20,10 @@ cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
 
-// The scorer's own caps: only text_max_bytes shapes the bytes; the rest
-// refuse an entry the scorer would refuse (too many or too large
-// screenshots, too many files or bytes under game/, a path over 1000 bytes).
+// The scorer's own caps, from the kit: only text_max_bytes shapes the
+// dossier bytes; the rest refuse an entry the scorer would refuse anyway
+// (too many or too large screenshots, too many files or bytes under game/,
+ // a path under game/ over 1000 bytes).
 const caps: DossierCaps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
@@ -33,6 +33,13 @@ const caps: DossierCaps = {
 };
 try {
   writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
+  // Confirm the hand-in is complete before the run ends: the grader runs
+  // this program twice and compares bytes, so a missing dossier must fail
+  // loudly here, not surface as an empty entry later.
+  const dossierPath = join(out, 'dossier.json');
+  const dossierBytes = lstatSync(dossierPath).size;
+  if (dossierBytes === 0) throw new Error('dossier.json was written empty');
+  console.log(`main.ts: wrote ${dossierPath} (${dossierBytes.toLocaleString('en-US')} bytes)`);
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
   console.error(refusalReport(out, 'game', caps, err));

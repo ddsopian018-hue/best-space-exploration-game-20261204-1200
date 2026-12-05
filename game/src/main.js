@@ -1,52 +1,84 @@
-// Lumen Drift — game loop, HUD, autopilot and win/lose.
-// Fly the survey ship SS Lumen across the Veil, scan twelve sites, manage
-// fuel against the clock, and chart the whole sector before Sol 12 ends.
-import { CONFIG, SITE_DEFS } from './config.js';
-import { buildWorld, nearestSite, chartedCount, chartPercent } from './world.js';
-import { createShip, updateShip, shipSpeed } from './ship.js';
-import { createScanner, updateScanner } from './scan.js';
-import { createEconomy, applyDiscoveryBonus, payChartReward, buyFuel, canAffordFuel } from './economy.js';
+// VOID REAPERS — game loop, HUD, shop, autopilot and win/lose.
+// Hunt pirates, strip wrecks for salvage, rescue and hire crew, buy
+// guns, hulls and upgrades at stations, kill three bosses across five
+// sectors, and take the gate home a legend.
+import { CONFIG, SHIPS, WEAPONS, UPGRADES, SECTORS, BOSSES } from './config.js';
+import { makeRng, pick } from './random.js';
+import { buildSector, nearestOf, sectorCleared } from './world.js';
+import { createShip, updateShip, damageShip, regenShip } from './ship.js';
+import { makeBoss, spawnTick, updateEnemies } from './enemies.js';
+import { fireWeapon, updateCombat, explode, addFloater } from './combat.js';
+import { createCrew, addCrewMember, crewCount, rebuildStats, randomRole } from './crew.js';
+import { shopCatalogue, buyItem } from './shop.js';
 import { createLog, addLog, renderLog } from './log.js';
 import { drawScene } from './render.js';
 import { createInput, bindInput } from './input.js';
-import { createAudio, playBlip, playDiscovery, playScanTick, playWarning, updateMusic } from './audio.js';
+import {
+  createAudio, playLaser, playEnemyLaser, playExplosion, playSalvage,
+  playCoin, playAlarm, playRescue, playHit, playBuy, updateMusic,
+} from './audio.js';
 import { applyShot } from './shots.js';
 
 const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') || 7);
 const shot = params.get('shot') || '';
+const demo = params.get('demo') === '1';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-const world = buildWorld(seed);
-const ship = createShip();
-const scanner = createScanner();
-const economy = createEconomy();
+
+const state = {
+  rng: makeRng(seed),
+  world: buildSector(seed, 0),
+  ship: createShip(),
+  crew: createCrew(),
+  stats: null,
+  credits: 40,
+  parts: 0,
+  weaponTier: 0,
+  upgrades: [],
+  enemies: [],
+  bullets: [],
+  ebullets: [],
+  particles: [],
+  floaters: [],
+  loot: [],
+  salvage: { target: null, progress: 0 },
+  mode: 'title', // title | playing | shop | paused | won | dead
+  sector: 1,
+  kills: 0,
+  salvageTotal: 0,
+  rescuedTotal: 0,
+  camera: { x: 0, y: 0 },
+  time: 0,
+  autopilot: false,
+  autopilotTarget: null,
+  bossAnnounced: false,
+  gateAnnounced: false,
+  warnedLowHull: false,
+  score: 0,
+};
+state.rebuildStats = () => {
+  state.stats = rebuildStats(state.crew, state.upgrades, UPGRADES);
+  return state.stats;
+};
+state.rebuildStats();
+
 const log = createLog();
 const input = createInput();
 const audio = createAudio();
+state.log = log; // shots.js reads the log off the run state
 bindInput(input, canvas);
 
-const state = {
-  world, ship, economy, log, scanner,
-  mode: 'title', // title | playing | won | stranded
-  sol: 1, clockMin: 6 * 60,
-  camera: { x: 0, y: 0 },
-  particles: [],
-  autopilot: false,
-  autopilotTarget: null,
-  time: 0,
-  warnedLowFuel: false,
-  won: false,
-};
-
 const hud = {
+  hull: document.getElementById('st-hull'),
+  shield: document.getElementById('st-shield'),
   fuel: document.getElementById('st-fuel'),
   credits: document.getElementById('st-credits'),
-  time: document.getElementById('st-time'),
-  chart: document.getElementById('st-chart'),
-  sites: document.getElementById('st-sites'),
-  hold: document.getElementById('st-hold'),
+  parts: document.getElementById('st-parts'),
+  sector: document.getElementById('st-sector'),
+  crew: document.getElementById('st-crew'),
+  ship: document.getElementById('st-ship'),
 };
 const logEl = document.getElementById('log-lines');
 const bannerEl = document.getElementById('banner');
@@ -54,6 +86,9 @@ const panelTitle = document.getElementById('panel-title');
 const panelBody = document.getElementById('panel-body');
 const toastEl = document.getElementById('toast');
 const statusEl = document.getElementById('status');
+const shopEl = document.getElementById('shop');
+const shopListEl = document.getElementById('shop-list');
+const bossBarEl = document.getElementById('bossbar');
 
 let toastTimer = 0;
 function toast(text) {
@@ -62,9 +97,9 @@ function toast(text) {
   toastTimer = 3;
 }
 
-addLog(log, 'SS Lumen on station. Twelve sites in the Veil. Chart them all.', '');
-addLog(log, 'WASD / arrows — thrust · mouse — aim · Space / click — scan.', '');
-addLog(log, 'Fuel burns when you thrust. Stations sell fuel. Sol 12 ends the run.', '');
+addLog(log, 'VOID REAPERS on station. Five sectors, three bosses, one last job.', '');
+addLog(log, 'WASD — thrust · mouse — aim · click / Space — fire · E — salvage / rescue.', '');
+addLog(log, 'Kill pirates, strip wrecks, crew up, and spend it all at Haven Ring.', '');
 
 function resize() {
   canvas.width = window.innerWidth;
@@ -77,202 +112,399 @@ function startGame() {
   if (state.mode !== 'title') return;
   state.mode = 'playing';
   bannerEl.innerHTML = '';
-  addLog(log, 'Expedition under way. Nearest site: Ember Reef, 420m out.', '');
-  playBlip(audio, 660, 0.15, 'triangle', 0.1);
+  addLog(log, 'Run started. Nearest pirates are already closing in.', '');
+  playBuy(audio);
+}
+
+function scoreRun() {
+  return state.credits + state.parts * 5 + state.kills * 10
+    + state.rescuedTotal * 25 + (state.sector - 1) * 200
+    + (state.mode === 'won' ? 500 : 0);
 }
 
 function endRun(won) {
-  state.mode = won ? 'won' : 'stranded';
-  state.won = won;
-  const pct = chartPercent(world);
+  state.mode = won ? 'won' : 'dead';
+  state.score = scoreRun();
   if (won) {
-    bannerEl.innerHTML = `<h1>SECTOR CHARTED</h1><p>All twelve sites of the Veil, mapped by the SS Lumen.<br>${economy.credits} credits banked · Sol ${state.sol} · ${pct}% charted</p><p class="keys">Press R to fly again</p>`;
-    addLog(log, 'THE VEIL IS CHARTED. The Lumen flies home a legend.', 'found');
-    playDiscovery(audio);
+    bannerEl.innerHTML = `<h1>RIM RECLAIMED</h1><p>KARGHUL is scrap. Five sectors, ${state.kills} kills, ${crewCount(state.crew)} crew aboard.<br>Score ${state.score} · ${state.credits} credits · ${state.parts} parts · ${state.salvageTotal} wrecks stripped</p><p class="keys">Press R to run it again</p>`;
+    addLog(log, 'THE RIM IS RECLAIMED. The Reapers fly home legends.', 'found');
+    playRescue(audio);
   } else {
-    bannerEl.innerHTML = `<h1>STRANDED</h1><p>The tanks ran dry ${pct}% through the chart.<br>${chartedCount(world)} of 12 sites charted · ${economy.credits} credits banked</p><p class="keys">Press R to try a tighter route</p>`;
-    addLog(log, 'Out of fuel, adrift in the Veil. The chart stays unfinished.', 'alert');
-    playWarning(audio);
+    bannerEl.innerHTML = `<h1>SHIP LOST</h1><p>The hull gave out in sector ${state.sector} — ${state.kills} kills, ${state.credits} credits banked.<br>Score ${state.score}</p><p class="keys">Press R to run it again</p>`;
+    addLog(log, 'Hull breach. The Reapers go down fighting.', 'alert');
+    playExplosion(audio, true);
   }
 }
 
 function restart() {
-  location.search = shot ? `?shot=${shot}&seed=${seed}` : `?seed=${seed}`;
+  const q = shot ? `?shot=${shot}&seed=${seed}` : `?seed=${seed}`;
+  location.search = q;
+}
+
+function openShop() {
+  if (state.mode !== 'playing') return;
+  state.mode = 'shop';
+  state.shopItems = shopCatalogue(state);
+  renderShop();
+  shopEl.style.display = 'block';
+}
+
+function closeShop() {
+  if (state.mode !== 'shop') return;
+  state.mode = 'playing';
+  shopEl.style.display = 'none';
+}
+
+function renderShop() {
+  const station = nearestStation();
+  shopListEl.innerHTML = state.shopItems.map((item, i) => `
+    <button data-i="${i}" ${state.credits < item.price ? 'disabled' : ''}>
+      <b>${i + 1}. ${item.name}</b> — ${item.price} cr<br><span>${item.desc}</span>
+    </button>`).join('')
+    + `<p class="shop-note">Credits ${state.credits} · Parts ${state.parts} · Crew ${crewCount(state.crew)}/${state.crew.slots} · ${station ? station.name : 'Station'}</p>`
+    + '<p class="shop-note">Keys 1-9 buy · Esc closes · F refuels are listed above</p>';
+  shopListEl.querySelectorAll('button').forEach((btn) => {
+    btn.addEventListener('click', () => buyShopItem(Number(btn.dataset.i)));
+  });
+}
+
+function buyShopItem(i) {
+  const item = state.shopItems[i];
+  if (!item) return;
+  const res = buyItem(state, item);
+  if (res.ok) {
+    addLog(log, res.text, 'found');
+    playBuy(audio);
+  } else {
+    toast(res.reason);
+    playHit(audio);
+  }
+  state.shopItems = shopCatalogue(state);
+  renderShop();
+}
+
+function nearestStation() {
+  return nearestOf(state.world.stations, state.ship.x, state.ship.y, CONFIG.dockRange);
+}
+
+function tryRescue() {
+  const pod = nearestOf(state.world.pods, state.ship.x, state.ship.y, CONFIG.podRange, (p) => !p.rescued);
+  if (!pod) return;
+  if (state.crew.members.length >= state.crew.slots) {
+    toast('No free berths — buy Crew Quarters at a station.');
+    return;
+  }
+  pod.rescued = true;
+  const role = randomRole(state.rng);
+  const member = addCrewMember(state.crew, role);
+  state.rescuedTotal += 1;
+  state.rebuildStats();
+  addLog(log, `Rescued ${member.name} from a pod — ${role} joins the crew.`, 'found');
+  playRescue(audio);
+  addFloater(state, pod.x, pod.y - 24, `${member.name} · ${role}`, '#8dff9e');
+}
+
+function tryGate() {
+  const gate = state.world.gate;
+  if (!gate.open) { toast('The gate is locked — clear the sector first.'); return; }
+  if (Math.hypot(gate.x - state.ship.x, gate.y - state.ship.y) > CONFIG.gateRange) {
+    toast('Fly to the warp gate to jump on.');
+    return;
+  }
+  nextSector();
+}
+
+function nextSector() {
+  state.sector += 1;
+  state.world = buildSector(seed, state.sector - 1);
+  state.enemies = [];
+  state.bullets = [];
+  state.ebullets = [];
+  state.loot = [];
+  state.salvage = { target: null, progress: 0 };
+  state.bossAnnounced = false;
+  state.gateAnnounced = false;
+  state.ship.x = state.world.stations[0].x + 140;
+  state.ship.y = state.world.stations[0].y;
+  state.ship.vx = 0;
+  state.ship.vy = 0;
+  state.camera = { x: state.ship.x, y: state.ship.y };
+  addLog(log, `Warped into ${state.world.def.name} — ${state.world.def.flavor}`, 'found');
+  playAlarm(audio);
+  toast(`SECTOR ${state.sector}/5 — ${state.world.def.name}`);
 }
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Enter' || e.code === 'Space') startGame();
-  if (e.code === 'KeyR' && (state.mode === 'won' || state.mode === 'stranded')) restart();
-  if (e.code === 'KeyP' && state.mode === 'playing') { state.mode = 'paused'; bannerEl.innerHTML = '<h1>PAUSED</h1><p class="keys">Press P to resume</p>'; }
-  else if (e.code === 'KeyP' && state.mode === 'paused') { state.mode = 'playing'; bannerEl.innerHTML = ''; }
+  if (e.code === 'KeyR' && (state.mode === 'won' || state.mode === 'dead')) restart();
+  if (e.code === 'KeyP' && state.mode === 'playing') {
+    state.mode = 'paused';
+    bannerEl.innerHTML = '<h1>PAUSED</h1><p class="keys">Press P to resume</p>';
+  } else if (e.code === 'KeyP' && state.mode === 'paused') {
+    state.mode = 'playing';
+    bannerEl.innerHTML = '';
+  }
   if (e.code === 'KeyM') { audio.muted = !audio.muted; toast(audio.muted ? 'Sound off' : 'Sound on'); }
-  if (e.code === 'KeyA' && state.mode === 'title') { state.autopilot = !state.autopilot; }
-  if (e.code === 'KeyF' && state.mode === 'playing') tryRefuel();
-  if (e.code === 'KeyE' && state.mode === 'playing') tryWarp();
+  if (e.code === 'KeyA') {
+    state.autopilot = !state.autopilot;
+    toast(state.autopilot ? 'Autopilot demo on' : 'Autopilot off');
+    if (state.autopilot && state.mode === 'title') startGame();
+  }
+  if (e.code === 'KeyF' && state.mode === 'playing' && nearestStation()) openShop();
+  if (e.code === 'KeyG' && state.mode === 'playing') tryGate();
+  if (e.code === 'KeyE' && state.mode === 'playing') tryRescue();
+  if (e.code === 'Escape' && state.mode === 'shop') closeShop();
+  if (state.mode === 'shop' && /^Digit[1-9]$/.test(e.code)) {
+    buyShopItem(Number(e.code.slice(5)) - 1);
+  }
 });
 canvas.addEventListener('click', () => { if (state.mode === 'title') startGame(); });
 
-function tryRefuel() {
-  const station = world.sites.find((s) => s.kind === 'station' && Math.hypot(s.x - ship.x, s.y - ship.y) < 160);
-  if (!station) { toast('No station in range — fly to Marrow Station to refuel.'); return; }
-  const bought = buyFuel(economy, CONFIG.maxFuel);
-  if (bought > 0) {
-    addLog(log, `Refuelled ${bought} units at Marrow Station. Tanks full.`, 'found');
-    toast(`Refuelled ${bought} units of fuel.`);
-    playBlip(audio, 440, 0.2, 'triangle', 0.1);
-  } else {
-    toast('Not enough credits to refuel — chart a site first.');
-  }
-}
-
-function tryWarp() {
-  if (!economy.warpUnlocked) { toast('Warp lanes open after you chart a ruin — the Choir Stones sing the way.'); return; }
-  const charted = world.sites.filter((s) => s.charted);
-  if (charted.length < 2) return;
-  const here = nearestSite(world, ship.x, ship.y, 400);
-  const idx = charted.indexOf(here);
-  const next = charted[(idx + 1) % charted.length];
-  if (!next || next === here) return;
-  if (economy.fuel < CONFIG.fuelPerWarp) { toast('Warp needs 12 fuel.'); return; }
-  economy.fuel -= CONFIG.fuelPerWarp;
-  ship.x = next.x + 120; ship.y = next.y + 40; ship.vx = 0; ship.vy = 0;
-  burst(next.x, next.y, '#7ee0ff');
-  addLog(log, `Warped to ${next.name} (−12 fuel). The lanes remember the way.`, 'found');
-  playBlip(audio, 990, 0.25, 'sine', 0.1);
-}
-
-function burst(x, y, color) {
-  for (let i = 0; i < 26; i++) {
-    const a = Math.random() * 6.283;
-    const sp = 40 + Math.random() * 160;
-    state.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.9, max: 0.9, size: 2 + Math.random() * 3, color });
-  }
-}
-
 function autopilotStep(dt) {
-  // Demo pilot: fly to the nearest uncharted site, scan it, move on.
-  const target = world.sites.find((s) => !s.charted) || null;
-  state.autopilotTarget = target;
-  if (!target) return;
-  const dx = target.x - ship.x, dy = target.y - ship.y;
-  const dist = Math.hypot(dx, dy);
-  const want = Math.atan2(dy, dx);
-  let diff = want - ship.angle;
-  while (diff > Math.PI) diff -= 2 * Math.PI;
-  while (diff < -Math.PI) diff += 2 * Math.PI;
-  ship.angle += Math.max(-3.4 * dt, Math.min(3.4 * dt, diff));
-  if (Math.abs(diff) < 0.6 && dist > 90) input.thrust = true;
-  else input.thrust = false;
-  input.scan = dist < CONFIG.scanRange;
+  const ship = state.ship;
+  // Dodge first: a bolt closer than 180m AND on a path that actually
+  // crosses the ship means sidestep out of its way for a beat, guns
+  // quiet. Radial bursts mostly miss on their own — only the bolts
+  // genuinely aimed at the hull trigger a dodge, so the pilot keeps
+  // firing instead of burning all its fuel sidestepping.
+  let dodge = null;
+  for (const b of state.ebullets) {
+    const dx = ship.x - b.x;
+    const dy = ship.y - b.y;
+    const d = Math.hypot(dx, dy);
+    if (d > 180 || d < 1) continue;
+    const bl = Math.hypot(b.vx, b.vy) || 1;
+    const closing = (dx * b.vx + dy * b.vy) / (d * bl);
+    if (closing > 0.96) { dodge = b; break; }
+  }
+  if (dodge) {
+    const boltAngle = Math.atan2(dodge.vy, dodge.vx);
+    ship.angle = boltAngle + Math.PI / 2;
+    input.thrust = true;
+    input.fire = false;
+    input.salvage = false;
+    state.autopilotTarget = state.enemies.find((e) => e.boss) || null;
+  } else {
+    // Target priority: a pirate closing in first (adds kill you while you
+    // stare at the boss — the Choir sings drones into being), then the
+    // boss, then the nearest pirate, then the next wreck.
+    const boss = state.enemies.find((e) => e.boss);
+    const pirate = nearestOf(state.enemies, ship.x, ship.y, 4000);
+    const closePirate = nearestOf(state.enemies, ship.x, ship.y, 420, (e) => !e.boss);
+    const wreck = nearestOf(state.world.wrecks, ship.x, ship.y, 4000, (w) => !w.stripped);
+    const stationFar = nearestOf(state.world.stations, ship.x, ship.y, 5000);
+    let target = closePirate || boss || pirate || wreck || null;
+    if (!target && state.credits >= 300 && stationFar) target = stationFar;
+    if (!target && state.world.gate.open) target = state.world.gate;
+    if (!target && (ship.fuel < 45 || ship.hull < ship.hullMax * 0.4)) target = stationFar;
+    state.autopilotTarget = target;
+    if (!target) { input.thrust = false; input.fire = false; }
+    else {
+      const dx = target.x - ship.x;
+      const dy = target.y - ship.y;
+      const dist = Math.hypot(dx, dy);
+      const want = Math.atan2(dy, dx);
+      ship.angle = want;
+      const isEnemy = (boss && target === boss) || (pirate && target === pirate);
+      const inRange = isEnemy ? dist < 520 : dist > 90;
+      input.thrust = inRange;
+      input.fire = !!isEnemy && dist < 560;
+      input.salvage = !isEnemy && wreck && target === wreck && dist < CONFIG.salvageRange;
+      if (isEnemy && dist < 200) input.thrust = false;
+    }
+  }
+  // Auto-refuel at a station when broke on fuel.
+  const station = nearestStation();
+  if (station && ship.fuel < 40 && state.credits > 20) {
+    const need = Math.floor(ship.fuelMax - ship.fuel);
+    const cost = Math.min(state.credits, need * CONFIG.refuelPrice);
+    state.credits -= cost;
+    ship.fuel += cost;
+    addLog(log, `Autopilot refuelled ${cost} units at ${station.name}.`, 'found');
+  }
+  // Auto-shop while docked: weapon first, then a better hull, then the
+  // next upgrade on the list, keeping a 100 cr reserve. A demo pilot that
+  // never spends its 1,000+ credits flies a starter Skiff into boss 2.
+  if (station) {
+    for (let n = 0; n < 4; n++) {
+      const items = shopCatalogue(state).filter((i) => i.price <= state.credits - 100);
+      if (!items.length) break;
+      const pickItem = items.find((i) => i.kind === 'weapon')
+        || items.find((i) => i.kind === 'hull')
+        || items[0];
+      const res = buyItem(state, pickItem);
+      if (!res.ok) break;
+      addLog(log, `[Auto] ${res.text}`, 'found');
+    }
+  }
+  // The demo pilot also rescues pods and takes open gates, so a watched
+  // demo plays the whole loop instead of stalling at the sector gate.
+  const pod = nearestOf(state.world.pods, ship.x, ship.y, CONFIG.podRange, (p) => !p.rescued);
+  if (pod) tryRescue();
+  if (state.world.gate.open && Math.hypot(state.world.gate.x - ship.x, state.world.gate.y - ship.y) < CONFIG.gateRange) {
+    nextSector();
+  }
 }
 
 function update(dt) {
   state.time += dt;
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) toastEl.style.display = 'none'; }
-  if (state.mode === 'title' || state.mode === 'paused') {
-    if (state.mode === 'title' && state.autopilot) { state.mode = 'playing'; bannerEl.innerHTML = ''; }
+  if (state.mode === 'title') {
+    if (state.autopilot || demo) { state.autopilot = true; startGame(); }
     if (state.mode !== 'playing') return;
   }
   if (state.mode !== 'playing') return;
 
-  // The clock: one sol is 24 minutes of game time; Sol 12 ends the run.
-  state.clockMin += dt * (CONFIG.solMinutes / 60) * 60 / 60 * 4;
-  if (state.clockMin >= 24 * 60) { state.clockMin -= 24 * 60; state.sol += 1; }
-  if (state.sol > CONFIG.solsToChart && !state.won) { endRun(chartedCount(world) === world.sites.length); return; }
-
   if (state.autopilot) autopilotStep(dt);
   else state.autopilotTarget = null;
 
-  const burned = updateShip(ship, input, dt, economy.fuelBurnFactor);
-  economy.fuel = Math.max(0, economy.fuel - burned);
-  if (economy.fuel <= 0 && shipSpeed(ship) < 8) { endRun(false); return; }
-  if (economy.fuel < 20 && !state.warnedLowFuel) {
-    state.warnedLowFuel = true;
-    addLog(log, 'LOW FUEL — reach a station or chart a site to earn refuel credits.', 'alert');
-    playWarning(audio);
-    toast('LOW FUEL — Marrow Station sells fuel.');
-  }
-  if (economy.fuel > 25) state.warnedLowFuel = false;
-
-  // Mouse aim: the nose follows the cursor when the mouse moves.
-  if (input.mouseX || input.mouseY) {
+  // Mouse aim: the nose follows the cursor.
+  if (input.mouseAim) {
     const wx = input.mouseX - canvas.width / 2 + state.camera.x;
     const wy = input.mouseY - canvas.height / 2 + state.camera.y;
-    if (Math.hypot(wx - ship.x, wy - ship.y) > 60 && input.mouseAim) {
-      ship.angle = Math.atan2(wy - ship.y, wx - ship.x);
+    if (Math.hypot(wx - state.ship.x, wy - state.ship.y) > 60) {
+      state.ship.angle = Math.atan2(wy - state.ship.y, wx - state.ship.x);
     }
   }
 
-  const near = nearestSite(world, ship.x, ship.y, CONFIG.scanRange + 60);
-  const scanTarget = near && !near.charted && Math.hypot(near.x - ship.x, near.y - ship.y) < CONFIG.scanRange ? near : null;
-  const evt = updateScanner(scanner, scanTarget, input.scan && !!scanTarget, dt, (p) => {
-    if (Math.floor(p * 10) !== Math.floor((p - dt / 1.6) * 10)) playScanTick(audio);
-  });
-  if (evt) {
-    const site = evt.site;
-    const amount = payChartReward(economy, site);
-    economy.fuel = Math.max(0, economy.fuel - CONFIG.fuelPerScan);
-    const bonus = applyDiscoveryBonus(economy, site);
-    burst(site.x, site.y, site.color);
-    playDiscovery(audio);
-    addLog(log, `Charted ${site.name} — ${site.blurb} +${amount} cr`, 'found');
-    if (bonus) addLog(log, `Discovery: ${bonus.label}. ${bonus.effect}`, 'found');
-    if (chartedCount(world) >= 3 && !economy.warpUnlocked) {
-      // Warp opens on the first ruin charted; the Choir Stones are the usual one.
-      const ruin = world.sites.find((s) => s.kind === 'ruin' && s.charted);
-      if (ruin) economy.warpUnlocked = true;
+  const burned = updateShip(state.ship, input, dt, state.stats.speed * (SHIPS.find((s) => s.id === state.ship.classId) || SHIPS[0]).speed);
+  state.ship.fuel = Math.max(0, state.ship.fuel - burned);
+  if (!input.thrust) state.ship.fuel = Math.min(state.ship.fuelMax, state.ship.fuel + CONFIG.fuelTrickle * dt);
+  regenShip(state.ship, dt, state.time, state.stats.hullRegen, CONFIG.shieldRegenRate + state.stats.shieldRegen);
+
+  if (input.fire && fireWeapon(state)) playLaser(audio);
+
+  spawnTick(state, dt);
+  updateEnemies(state, dt);
+  const events = updateCombat(state, dt);
+  for (const ev of events) handleCombatEvent(ev);
+
+  if (state.ship.hull <= 0) { endRun(false); return; }
+  if (state.ship.hull < 30 && !state.warnedLowHull) {
+    state.warnedLowHull = true;
+    addLog(log, 'HULL CRITICAL — break off and refit at a station.', 'alert');
+    playAlarm(audio);
+    toast('HULL CRITICAL — dock at a station.');
+  }
+  if (state.ship.hull > 45) state.warnedLowHull = false;
+
+  // Boss wakes once the pirate quota is cleared.
+  const def = state.world.def;
+  if (def.boss && state.world.piratesLeft <= 0 && !state.world.bossSpawned) {
+    state.world.bossSpawned = true;
+    const bossDef = BOSSES[def.boss];
+    const a = Math.atan2(state.ship.y, state.ship.x) + Math.PI;
+    const boss = makeBoss(def.boss, state.ship.x + Math.cos(a) * 700, state.ship.y + Math.sin(a) * 700);
+    state.enemies.push(boss);
+    addLog(log, `${bossDef.name} has found you — kill it to open the gate.`, 'alert');
+    playAlarm(audio);
+    toast(`${bossDef.name} INBOUND`);
+  }
+  if (sectorCleared(state.world) && !state.world.gate.open) {
+    state.world.gate.open = true;
+    if (!state.gateAnnounced) {
+      state.gateAnnounced = true;
+      addLog(log, 'Sector clear — the warp gate is open. Press G at the gate.', 'found');
+      playBuy(audio);
     }
-    if (chartedCount(world) === world.sites.length) { endRun(true); return; }
-    if (chartedCount(world) === 6) addLog(log, 'Half the Veil charted. The outer ring pays double — go further.', '');
   }
 
-  // Asteroid bump: a glancing hit costs a little fuel, never a life.
-  for (const a of world.asteroids) {
-    const d = Math.hypot(a.x - ship.x, a.y - ship.y);
-    if (d < a.radius + 14) {
-      const nx = (ship.x - a.x) / d, ny = (ship.y - a.y) / d;
-      ship.vx += nx * 120; ship.vy += ny * 120;
-      ship.x += nx * 6; ship.y += ny * 6;
-      economy.fuel = Math.max(0, economy.fuel - 1);
-      if (!a.hit) { a.hit = true; addLog(log, 'Hull scrape on an asteroid — 1 fuel lost. Mind the rocks.', 'alert'); playWarning(audio); setTimeout(() => { a.hit = false; }, 3000); }
+  // Salvage: hold E near an unstripped wreck and the beam does the work.
+  const wreck = nearestOf(state.world.wrecks, state.ship.x, state.ship.y, CONFIG.salvageRange, (w) => !w.stripped);
+  if (wreck && (input.salvage || state.autopilot)) {
+    if (state.salvage.target !== wreck) state.salvage = { target: wreck, progress: 0 };
+    state.salvage.progress += dt / CONFIG.salvageTime;
+    if (state.salvage.progress >= 1) {
+      const credits = Math.round(wreck.value * state.stats.salvage);
+      const parts = Math.round(wreck.parts * state.stats.salvage);
+      wreck.stripped = true;
+      state.salvage = { target: null, progress: 0 };
+      state.credits += credits;
+      state.parts += parts;
+      state.salvageTotal += 1;
+      addLog(log, `Stripped ${wreck.name} — found ${wreck.find}. +${credits} cr, +${parts} parts.`, 'found');
+      playSalvage(audio);
+      explode(state, wreck.x, wreck.y, '#8dff9e', 16, 140);
+      addFloater(state, wreck.x, wreck.y - 30, `+${credits} cr`, '#8dff9e');
     }
+  } else if (state.salvage.target) {
+    state.salvage = { target: null, progress: 0 };
   }
-  for (const a of world.asteroids) a.rot += a.spin * dt;
-
-  for (const p of state.particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; }
-  state.particles = state.particles.filter((p) => p.life > 0);
 
   // Camera eases onto the ship.
-  state.camera.x += (ship.x - state.camera.x) * Math.min(1, dt * 3);
-  state.camera.y += (ship.y - state.camera.y) * Math.min(1, dt * 3);
+  state.camera.x += (state.ship.x - state.camera.x) * Math.min(1, dt * 3);
+  state.camera.y += (state.ship.y - state.camera.y) * Math.min(1, dt * 3);
 
   updateMusic(audio, dt);
-  updateHud(near);
+  updateHud();
 }
 
-function updateHud(near) {
-  const fuel = Math.round(economy.fuel);
+function handleCombatEvent(ev) {
+  if (ev.type === 'kill') {
+    addLog(log, `Destroyed ${ev.enemy.name} — +${ev.credits} cr, ${ev.parts} parts drifting.`, 'found');
+    playExplosion(audio, false);
+    playCoin(audio);
+  } else if (ev.type === 'boss-kill') {
+    const boss = ev.enemy;
+    state.world.bossDefeated = true;
+    addLog(log, `${boss.name} DESTROYED — +${ev.credits} cr, ${ev.parts} parts. The gate opens.`, 'found');
+    playExplosion(audio, true);
+    if (boss.kind === 'karghul') { endRun(true); return; }
+  } else if (ev.type === 'player-hit' || ev.type === 'ram') {
+    playHit(audio);
+    if (ev.hullHit > 0) addLog(log, `Hull hit — ${ev.damage} damage, ${Math.round(state.ship.hull)} hull left.`, 'alert');
+  } else if (ev.type === 'asteroid') {
+    if (ev.hullHit > 0) addLog(log, 'Hull scrape on an asteroid — 4 hull lost. Mind the rocks.', 'alert');
+    playHit(audio);
+  } else if (ev.type === 'loot-credit' || ev.type === 'loot-part') {
+    playCoin(audio);
+  }
+}
+
+function updateHud() {
+  const ship = state.ship;
+  const hull = Math.round(ship.hull);
+  hud.hull.innerHTML = `HULL <b>${hull}/${ship.hullMax}</b>`;
+  hud.hull.className = 'stat' + (hull < 30 ? ' warn' : '');
+  const shield = Math.round(ship.shield);
+  hud.shield.innerHTML = `SHIELD <b>${shield}/${ship.shieldMax}</b>`;
+  const fuel = Math.round(ship.fuel);
   hud.fuel.innerHTML = `FUEL <b>${fuel}</b>`;
   hud.fuel.className = 'stat' + (fuel < 20 ? ' warn' : '');
-  hud.credits.innerHTML = `CREDITS <b>${economy.credits}</b>`;
-  const hh = String(Math.floor(state.clockMin / 60)).padStart(2, '0');
-  const mm = String(Math.floor(state.clockMin % 60)).padStart(2, '0');
-  hud.time.innerHTML = `SOL <b>${state.sol}</b> · ${hh}:${mm}`;
-  hud.chart.innerHTML = `CHART <b>${chartPercent(world)}%</b>`;
-  hud.sites.innerHTML = `SITES <b>${chartedCount(world)}/12</b>`;
-  hud.hold.innerHTML = `HOLD <b>${economy.bonuses.length ? economy.bonuses.join(' · ') : 'empty'}</b>`;
+  hud.credits.innerHTML = `CREDITS <b>${state.credits}</b>`;
+  hud.parts.innerHTML = `PARTS <b>${state.parts}</b>`;
+  hud.sector.innerHTML = `SECTOR <b>${state.sector}/5</b> · ${state.world.def.name}`;
+  hud.crew.innerHTML = `CREW <b>${crewCount(state.crew)}/${state.crew.slots}</b>`;
+  hud.ship.innerHTML = `SHIP <b>${ship.name}</b> · ${WEAPONS[state.weaponTier].name}`;
   renderLog(log, logEl);
-  const target = near || world.sites.find((s) => !s.charted);
-  if (target) {
-    panelTitle.textContent = target.charted ? 'CHARTED SITE' : 'NEAREST SITE';
-    const d = Math.round(Math.hypot(target.x - ship.x, target.y - ship.y));
-    panelBody.innerHTML = `<p><b>${target.name}</b> — ${d}m away</p><p>${target.blurb}</p>` +
-      (target.charted ? '<p>Charted. Reward banked.</p>' :
-        `<p>Reward: <b>${target.reward} cr</b> · Fly within ${CONFIG.scanRange}m, hold <b>Space</b> / click to scan.</p>`) +
-      (economy.warpUnlocked ? '<p>Warp ready — press <b>E</b> to jump between charted sites.</p>' : '') +
-      (world.sites.find((s) => s.kind === 'station') ? '<p>Refuel: <b>F</b> near Marrow Station (1 cr/unit).</p>' : '');
+  const boss = state.enemies.find((e) => e.boss);
+  if (boss) {
+    bossBarEl.style.display = 'block';
+    bossBarEl.innerHTML = `<span>${boss.name}</span><div class="boss-fill" style="width:${Math.max(0, (boss.hp / boss.hpMax) * 100)}%"></div>`;
+  } else {
+    bossBarEl.style.display = 'none';
   }
-  statusEl.textContent = `Fuel ${fuel}, credits ${economy.credits}, ${chartedCount(world)} of 12 sites charted, Sol ${state.sol}.`;
+  const nearWreck = nearestOf(state.world.wrecks, ship.x, ship.y, CONFIG.salvageRange + 80, (w) => !w.stripped);
+  const nearPod = nearestOf(state.world.pods, ship.x, ship.y, CONFIG.podRange + 60, (p) => !p.rescued);
+  const station = nearestStation();
+  const target = boss || nearestOf(state.enemies, ship.x, ship.y, 3000) || nearWreck || nearPod || station;
+  if (target) {
+    const isStation = !!station && target === station;
+    panelTitle.textContent = boss ? 'BOSS' : (isStation ? 'STATION' : (nearWreck && target === nearWreck ? 'WRECK' : (nearPod && target === nearPod ? 'ESCAPE POD' : 'HOSTILE')));
+    const d = Math.round(Math.hypot(target.x - ship.x, target.y - ship.y));
+    let body = `<p><b>${target.name || target.kind || 'Target'}</b> — ${d}m away</p>`;
+    if (boss) body += `<p>${boss.hp} / ${boss.hpMax} hull. ${boss.behavior === 'radial' ? 'Radial bursts — keep moving.' : boss.behavior === 'spawn' ? 'It sings drones into being.' : 'Aimed barrages — strafe between volleys.'}</p>`;
+    else if (target.hp !== undefined) body += `<p>${target.name} — ${target.hp} hull. Reward ${target.reward} cr + ${target.parts} parts.</p>`;
+    else if (nearWreck && target === nearWreck) body += `<p>${target.find} inside. Hold <b>E</b> within ${CONFIG.salvageRange}m to strip it.</p>`;
+    else if (nearPod && target === nearPod) body += `<p>A survivor is aboard. Press <b>E</b> to rescue them to your crew.</p>`;
+    else if (isStation) body += `<p>${target.blurb}</p><p>Press <b>F</b> to dock — shop, shipyard, hiring, refuel.</p>`;
+    body += `<p>Pirates left in sector: <b>${state.world.piratesLeft}</b> · Kills: <b>${state.kills}</b></p>`;
+    if (state.crew.members.length) {
+      body += `<p>Crew: <b>${state.crew.members.map((m) => `${m.name.split(' ')[0]} (${m.role})`).join(', ')}</b></p>`;
+    }
+    panelBody.innerHTML = body;
+  }
+  statusEl.textContent = `Hull ${hull}, shield ${shield}, fuel ${fuel}, credits ${state.credits}, sector ${state.sector} of 5, ${crewCount(state.crew)} crew.`;
 }
 
 function frame(now) {
@@ -280,19 +512,30 @@ function frame(now) {
   const dt = Math.min(0.05, (now - (frame.last || now)) / 1000 || 0.016);
   frame.last = now;
   // Screenshot setups are frozen tableaux: the loop must not drift the ship
-  // or cancel the scan before the screenshot is taken.
+  // or finish the salvage before the screenshot is taken.
   if (!shot) update(dt);
-  drawScene(ctx, canvas.width, canvas.height, world, ship, scanner, state.camera, state.time, state.particles, state.autopilotTarget);
+  drawScene(ctx, canvas.width, canvas.height, state);
   if (state.mode === 'title') {
-    bannerEl.innerHTML = `<h1>LUMEN DRIFT</h1><p>Chart the Veil — twelve sites, one ship, twelve sols.</p><p class="keys">WASD / arrows — thrust · mouse — aim · Space / click — scan · E — warp · F — refuel · P — pause · M — mute</p><p class="keys">Click or press Enter to launch · Press A for autopilot demo</p>`;
+    bannerEl.innerHTML = `<h1>VOID REAPERS</h1><p>Hunt pirates. Strip wrecks. Crew the Rim. — 5 sectors · 6 hulls · 3 bosses · 24 upgrades</p><p class="keys">WASD / arrows — thrust · mouse — aim · click / Space — fire · E — salvage / rescue · F — dock · G — gate · P — pause · M — mute</p><p class="keys">Click or press Enter to launch · Press A for autopilot demo</p>`;
   }
 }
 
 if (shot) {
   state.mode = 'playing';
   bannerEl.innerHTML = '';
-  applyShot(state, shot);
-  state.camera = { x: ship.x, y: ship.y };
-  updateHud(nearestSite(world, ship.x, ship.y, 2000));
+  const camBefore = { x: state.camera.x, y: state.camera.y };
+  applyShot(state, shot, seed);
+  // A shot may place its own camera (title keeps the ship off the banner);
+  // otherwise centre on the ship.
+  if (state.camera.x === camBefore.x && state.camera.y === camBefore.y) {
+    state.camera = { x: state.ship.x, y: state.ship.y };
+  }
+  updateHud();
 }
+if (demo && !shot) {
+  state.autopilot = true;
+  startGame();
+}
+// Debug hook for headless playtests only: ?debug=1 exposes the run state.
+if (params.get('debug') === '1') window.__voidReapers = state;
 requestAnimationFrame(frame);
