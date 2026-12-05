@@ -480,7 +480,7 @@ function updateHud() {
   const boss = state.enemies.find((e) => e.boss);
   if (boss) {
     bossBarEl.style.display = 'block';
-    bossBarEl.innerHTML = `<span>${boss.name}</span><div class="boss-fill" style="width:${Math.max(0, (boss.hp / boss.hpMax) * 100)}%"></div>`;
+    bossBarEl.innerHTML = `<span>${boss.name}</span><div class="boss-fill" style="width:${boss.hpMax > 0 ? Math.max(0, (boss.hp / boss.hpMax) * 100) : 0}%"></div>`;
   } else {
     bossBarEl.style.display = 'none';
   }
