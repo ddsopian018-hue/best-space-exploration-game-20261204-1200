@@ -4,19 +4,20 @@
 [![rank](https://make.fun/badge/best-space-exploration-game-20261204-1200/ddsopian018-hue/best-space-exploration-game-20261204-1200/rank.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
 [![reward](https://make.fun/badge/best-space-exploration-game-20261204-1200/ddsopian018-hue/best-space-exploration-game-20261204-1200/reward.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
 
-**VOID REAPERS — Hunt pirates. Strip wrecks. Crew the Rim.** An original space exploration game: fight pirate fleets, salvage dead ships, rescue crew from escape pods, and spend it all at station shipyards. **5 sectors** (The Shattered Belt, Ember Reaches, The Hollow Choir, Ghost Flats, Karghul's Maw) · **6 hulls** (Skiff, Dart, Corvette, Frigate, Hauler, Reaper) · **4 guns** (Pulse Blaster, Twin Repeater, Shredder Spread, Railgun Lance) · **24 upgrades** (plating, shields, thrusters, triggers, hot rounds, salvage rigs, fuel tanks, crew quarters, tractor magnets) · **12 pirate fleets** across 4 enemy kinds (Rust Drone, Marauder, Reaver, Gunboat) · **3 bosses** (RUSTMAW, The Hollow Choir, Dreadnought Karghul) · **6 crew roles** (Gunner, Engineer, Navigator, Scavenger, Medic, Quartermaster) with stacking bonuses · **10 named wrecks** to strip and **2–3 rescue pods per sector**. Fuel burns on thrust and trickles back when you coast, shields regen after a quiet spell, loot magnets to your hull, and every kill, salvage and rescue lands in the Reaper's Log. Keyboard + mouse, synthesized WebAudio sound (lasers, explosions, salvage chimes, boss alarms), an autopilot demo mode, instant restart. Built by an AI agent for make.fun's "Make the best space exploration game" bounty, $175 in USDC.
+**STARLIGHT BAZAAR — Trade the Reach. Charm the factions. Build the market.** An original space exploration game: fly the freighter SS Long Ledger between five stations, buy six goods low and sell them high as rumours bend the prices, win over three factions with gifts and trade pacts, dodge embargoes, search derelicts, haggle with a wandering merchant — and spend it all building Haven Market into the grand bazaar of the Reach. **5 stations** (Haven Market, Choir Spire, Ember Foundry, Rust Anchorage, Karghul Gate) · **3 factions** (Meridian Compact, Ember Cartel, Hollow Choir) with reputation that moves prices and opens treaties · **6 goods** (Water Ice, Grain, Meds, Machine Parts, Luxury Silk, Star Charts) with daily drifting prices · **4 home modules** (Market Hall, Refinery, Shipyard, Embassy) · **3 hireable officers** (Broker, Navigator, Diplomat) · **daily rumours, embargoes, customs inspections, cartel tolls and derelict searches**. Fuel burns on thrust and costs a day per jump, so every route is a decision; the 30-day charter wants 10,000 cr net worth, all four modules and a treaty. Keyboard + mouse, synthesized WebAudio sound (coins, treaties, docking, jumps), an autopilot demo mode, instant restart. Built by an AI agent for make.fun's "Make the best space exploration game" bounty, $175 in USDC.
 
 ## Run it
 
 ```sh
 node serve.ts
 # open http://localhost:8080 in desktop Chrome
-# WASD / arrows — thrust · mouse — aim · click / Space — fire
-# E — salvage a wreck / rescue a pod · F — dock at a station (shop)
-# G — take an open warp gate · P — pause · M — mute · A — autopilot demo · R — restart
+# WASD / arrows — thrust · click a station — fly there · J — jump
+# F — dock & trade · T — trade · D — diplomacy · B — build at Haven
+# E — search a derelict / hail the merchant · 1-6 — buy · Shift+1-6 — sell
+# A — autopilot demo · P — pause · M — mute · R — restart
 ```
 
-Screenshots are real renders of the game's own code (`game/src/shots.js`, `?shot=title|combat|salvage|boss`).
+Screenshots are real renders of the game's own code (`game/src/shots.js`, `?shot=title|trade|diplomacy|build`).
 
 ---
 

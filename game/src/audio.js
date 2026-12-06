@@ -1,6 +1,6 @@
 // Synthesized sound: no audio files, everything is WebAudio oscillators
-// and filtered noise. Lasers zap, wrecks burst, salvage chimes, bosses
-// sound an alarm, and a slow pad hums underneath.
+// and soft noise. Coins chime, treaties chime higher, docking thunks,
+// and a slow market pad hums underneath.
 export function createAudio() {
   return { ctx: null, muted: false, musicTimer: 0, noiseBuf: null };
 }
@@ -50,33 +50,21 @@ function noise(audio, dur, vol, lowpass) {
   src.start(); src.stop(ctx.currentTime + dur);
 }
 
-export function playLaser(audio) { tone(audio, 880, 0.09, 'square', 0.05, 220); }
-export function playEnemyLaser(audio) { tone(audio, 320, 0.1, 'sawtooth', 0.03, 140); }
-export function playExplosion(audio, big) {
-  noise(audio, big ? 0.6 : 0.3, big ? 0.22 : 0.12, big ? 700 : 1400);
-  tone(audio, 90, 0.4, 'sine', 0.12, 40);
-}
-export function playSalvage(audio) {
-  [660, 880, 990].forEach((f, i) => setTimeout(() => tone(audio, f, 0.18, 'triangle', 0.08), i * 80));
-}
-export function playCoin(audio) { tone(audio, 1320, 0.08, 'sine', 0.05); }
-export function playAlarm(audio) {
-  tone(audio, 220, 0.5, 'sawtooth', 0.09, 440);
-  setTimeout(() => tone(audio, 220, 0.5, 'sawtooth', 0.09, 440), 550);
-}
-export function playRescue(audio) {
-  [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(audio, f, 0.22, 'triangle', 0.09), i * 90));
-}
-export function playHit(audio) { tone(audio, 140, 0.12, 'sawtooth', 0.06, 70); }
+export function playCoin(audio) { tone(audio, 1320, 0.08, 'sine', 0.05); tone(audio, 1760, 0.12, 'sine', 0.04); }
 export function playBuy(audio) { tone(audio, 990, 0.1, 'triangle', 0.08); tone(audio, 1320, 0.14, 'triangle', 0.06); }
+export function playSell(audio) { [880, 1108, 1318].forEach((f, i) => setTimeout(() => tone(audio, f, 0.16, 'triangle', 0.07), i * 70)); }
+export function playTreaty(audio) { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(audio, f, 0.24, 'triangle', 0.08), i * 90)); }
+export function playDock(audio) { tone(audio, 180, 0.18, 'sine', 0.1, 90); noise(audio, 0.12, 0.06, 500); }
+export function playError(audio) { tone(audio, 160, 0.16, 'sawtooth', 0.05, 110); }
+export function playJump(audio) { tone(audio, 220, 0.5, 'sine', 0.08, 880); noise(audio, 0.4, 0.05, 900); }
 
 // A slow two-note pad every few seconds while flying.
 export function updateMusic(audio, dt) {
   if (audio.muted) return;
   audio.musicTimer -= dt;
   if (audio.musicTimer <= 0) {
-    audio.musicTimer = 5;
-    tone(audio, 98, 2.2, 'sine', 0.022);
-    tone(audio, 147, 2.2, 'sine', 0.016);
+    audio.musicTimer = 6;
+    tone(audio, 110, 2.6, 'sine', 0.02);
+    tone(audio, 165, 2.6, 'sine', 0.014);
   }
 }

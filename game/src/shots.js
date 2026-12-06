@@ -1,133 +1,97 @@
-// Deterministic screenshot setups: ?shot=title|combat|salvage|boss&seed=N
+// Deterministic screenshot setups: ?shot=title|trade|diplomacy|build&seed=N
 // puts the game into a fixed, readable state so the cover shows the game
-// at its best — ship, pirates, station, fuel/credits/crew and the log all
-// visible. The frame loop is frozen for shots, so the tableau holds.
-import { buildSector } from './world.js';
-import { makePirate, makeBoss } from './enemies.js';
+// at its best — ship, stations, prices, rep and the log all visible.
+// The frame loop is frozen for shots, so the tableau holds.
+import { GOODS } from './config.js';
 import { addLog } from './log.js';
-import { addCrewMember } from './crew.js';
-import { explode } from './combat.js';
+import { unitPrice } from './trade.js';
 
 export function applyShot(state, shot, seed) {
   const { world, ship, log } = state;
+  const haven = world.stations.find((s) => s.home);
+  const spire = world.stations.find((s) => s.id === 'spire');
+  const foundry = world.stations.find((s) => s.id === 'foundry');
   if (shot === 'title') {
     state.mode = 'title';
-    ship.x = -900; ship.y = -650; ship.angle = -0.4;
-    // Camera offset puts the ship down-right of centre, clear of the
-    // title banner, instead of sitting on top of it.
-    state.camera = { x: ship.x - 320, y: ship.y - 180 };
-    state.enemies.push(makePirate(state.rng, world, -500, -300, 'drone'));
-    state.enemies.push(makePirate(state.rng, world, -650, -800, 'marauder'));
-    addLog(log, 'VOID REAPERS — hunt pirates, strip wrecks, crew the Rim.', '');
-    addLog(log, 'Five sectors. Six hulls. Three bosses. One last job.', '');
+    ship.x = 1500; ship.y = 1150; ship.angle = -0.5;
+    state.camera = { x: ship.x - 260, y: ship.y - 160 };
+    state.credits = 1280;
+    state.cargo = { grain: 12, meds: 4, ice: 8 };
+    state.fuel = 78;
+    state.day = 9;
+    state.rep = { meridian: 24, ember: -6, choir: 41 };
+    state.treaties = { choir: true };
+    addLog(log, 'STARLIGHT BAZAAR — trade the Reach, charm the factions.', '');
+    addLog(log, 'Sold 12 Grain at the Spire for 402 cr. The Choir pays well.', 'found');
+    addLog(log, 'Pact signed with the Hollow Choir — +12% on their sales.', 'found');
     addLog(log, 'Click or press Enter to launch · A for autopilot demo.', '');
     return;
   }
-  if (shot === 'combat') {
-    // Mid-fight in sector 1: three pirates closing, tracers out, one kill
-    // bursting, loot drifting, hull already scratched.
-    state.credits = 340;
-    state.parts = 9;
-    state.kills = 5;
-    world.piratesLeft = 3; // 8 quota minus 5 kills, so HUD and log agree
-    ship.hull = 72;
-    ship.shield = 20;
-    ship.fuel = 61;
-    ship.x = 120; ship.y = 60; ship.angle = -0.5;
-    addCrewMember(state.crew, 'Gunner', 'Mara Voss');
-    addCrewMember(state.crew, 'Engineer', 'Bram Irons');
-    addCrewMember(state.crew, 'Scavenger', 'Kess Quill');
-    addCrewMember(state.crew, 'Navigator', 'Yuna Hale');
-    state.stats = state.rebuildStats();
-    const e1 = makePirate(state.rng, world, 420, -120, 'marauder');
-    const e2 = makePirate(state.rng, world, -160, 260, 'drone');
-    const e3 = makePirate(state.rng, world, 300, 330, 'reaver');
-    state.enemies.push(e1, e2, e3);
-    state.bullets.push(
-      { x: 240, y: -20, vx: 500, vy: -180, damage: 12, life: 1, color: '#ffe9a8', radius: 4 },
-      { x: 300, y: 40, vx: 520, vy: -60, damage: 12, life: 1, color: '#ffe9a8', radius: 4 },
-    );
-    state.ebullets.push(
-      { x: -40, y: 160, vx: -160, vy: 260, damage: 9, life: 2, color: '#ff8a7a', radius: 4 },
-    );
-    explode(state, 480, -180, '#ff8a5c', 22, 200);
-    state.loot.push(
-      { kind: 'credit', x: 460, y: -140, value: 26, taken: false },
-      { kind: 'part', x: 500, y: -200, value: 2, taken: false },
-    );
-    addLog(log, 'Destroyed Marauder — +26 cr, 2 parts drifting.', 'found');
-    addLog(log, 'Reaver on your six — break left, guns hot.', 'alert');
-    addLog(log, 'Rust Drone down. 5 kills — 3 pirates left in this sector.', 'found');
-    addLog(log, 'Salvaged the Wreck of the Meridian — black-box recorder.', 'found');
-    addLog(log, 'Haven Ring sells railguns. You can almost afford one.', '');
+  if (shot === 'trade') {
+    // Docked at the Spire mid-deal: price table, cargo and the log agree.
+    state.mode = 'playing';
+    state.docked = spire;
+    state.credits = 642;
+    state.cargo = { charts: 3, silk: 5, grain: 10 };
+    state.fuel = 64;
+    state.day = 12;
+    state.rep = { meridian: 18, ember: 4, choir: 36 };
+    state.treaties = { choir: true };
+    ship.x = spire.x;
+    ship.y = spire.y + spire.radius + 90;
+    ship.angle = -Math.PI / 2;
+    const charts = GOODS.find((g) => g.id === 'charts');
+    const sell = unitPrice(state, spire, charts, 'sell');
+    addLog(log, `Star Charts sell at the Spire for ${sell} cr each — the Choir pays for scripture.`, 'found');
+    addLog(log, 'Bought 5 Luxury Silk at the Foundry for 412 cr. Sell high at the Gate.', 'found');
+    addLog(log, 'Shortage! Meds are scarce at Rust Anchorage — prices spike.', 'alert');
+    addLog(log, 'Day 12 — the charter wants 10,000 cr by Day 30.', '');
     state.camera = { x: ship.x, y: ship.y };
+    state.panelMode = 'trade';
     return;
   }
-  if (shot === 'salvage') {
-    // The other half of the loop: ship beamed onto a wreck, pod nearby.
-    state.credits = 210;
-    state.parts = 14;
-    ship.fuel = 48;
-    ship.x = 240; ship.y = 180; ship.angle = 0.9;
-    const wreck = world.wrecks[0];
-    ship.x = wreck.x + 120;
-    ship.y = wreck.y + 30;
-    state.salvage = { target: wreck, progress: 0.6 };
-    const pod = world.pods[0];
-    pod.x = wreck.x + 300;
-    pod.y = wreck.y - 170;
-    addCrewMember(state.crew, 'Scavenger', 'Kess Quill');
-    addCrewMember(state.crew, 'Medic', 'Nia Fenn');
-    state.stats = state.rebuildStats();
-    addLog(log, 'Salvaging Wreck of the Halcyon… 60% — hold E.', 'found');
-    addLog(log, 'Escape pod on scopes — press E to rescue the crew.', 'alert');
-    addLog(log, 'Found a black-box recorder in the last wreck. +38 cr.', 'found');
-    addLog(log, 'Scavenger aboard: salvage pays +20%. Strip it all.', '');
-    state.camera = { x: ship.x, y: ship.y };
+  if (shot === 'diplomacy') {
+    // Mid-negotiation: three factions, one pact signed, one embargo live.
+    state.mode = 'playing';
+    state.credits = 980;
+    state.cargo = { meds: 6, parts: 4 };
+    state.fuel = 71;
+    state.day = 16;
+    state.rep = { meridian: 42, ember: -18, choir: 55 };
+    state.treaties = { meridian: true, choir: true };
+    state.world.embargo = { faction: 'ember', good: 'meds', daysLeft: 2 };
+    ship.x = 2100; ship.y = 900; ship.angle = 0.3;
+    addLog(log, 'Pact signed with the Meridian Compact — +12% on their sales.', 'found');
+    addLog(log, 'The Ember Cartel embargo Meds for 2 more days — do not sell them there.', 'alert');
+    addLog(log, 'Gifted 100 cr to the Hollow Choir — rep now 55.', 'found');
+    addLog(log, 'Day 16 — two pacts signed, one more faction to win over.', '');
+    // Camera sits between the ship and the Spire so both read in frame.
+    state.camera = { x: ship.x, y: ship.y - 160 };
+    state.panelMode = 'diplomacy';
     return;
   }
-  if (shot === 'boss') {
-    // Sector 2, boss fight: RUSTMAW at 60% with drones and a radial burst.
-    state.sector = 2;
-    state.world = buildSector(seed, 1);
-    state.world.piratesLeft = 0;
-    state.world.bossSpawned = true;
-    state.credits = 620;
-    state.parts = 21;
-    state.kills = 18;
-    ship.hull = 88;
-    ship.shield = 34;
-    ship.fuel = 55;
-    ship.x = -260; ship.y = 140; ship.angle = 0.1;
-    addCrewMember(state.crew, 'Gunner', 'Mara Voss');
-    addCrewMember(state.crew, 'Gunner', 'Pike Rook');
-    addCrewMember(state.crew, 'Engineer', 'Bram Irons');
-    addCrewMember(state.crew, 'Medic', 'Nia Fenn');
-    addCrewMember(state.crew, 'Navigator', 'Yuna Hale');
-    state.stats = state.rebuildStats();
-    const boss = makeBoss('rustmaw', 220, -60);
-    boss.hp = Math.round(boss.hpMax * 0.6);
-    state.enemies.push(boss);
-    state.enemies.push(makePirate(state.rng, state.world, 60, -260, 'drone'));
-    state.enemies.push(makePirate(state.rng, state.world, 420, 160, 'drone'));
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      state.ebullets.push({
-        x: boss.x + Math.cos(a) * 60, y: boss.y + Math.sin(a) * 60,
-        vx: Math.cos(a) * 240, vy: Math.sin(a) * 240,
-        damage: 14, life: 3, color: '#ff8a5c', radius: 5,
-      });
-    }
-    state.bullets.push(
-      { x: -80, y: 90, vx: 520, vy: -80, damage: 12, life: 1, color: '#ffe9a8', radius: 4 },
-      { x: -40, y: 60, vx: 540, vy: -40, damage: 12, life: 1, color: '#ffe9a8', radius: 4 },
-    );
-    explode(state, 320, -160, '#ff8a5c', 18, 180);
-    addLog(log, 'RUSTMAW is here — 60% hull left. Mind the radial bursts.', 'alert');
-    addLog(log, 'Boss down to phase 2 — it fires twice as fast now.', 'alert');
-    addLog(log, 'Two Gunners aboard: fire rate +30%. Keep shooting.', 'found');
-    addLog(log, 'Kill RUSTMAW and the gate to the Hollow Choir opens.', '');
+  if (shot === 'build') {
+    // Home at last: Haven Market half-built, officers aboard, hold full.
+    state.mode = 'playing';
+    state.credits = 1150;
+    state.cargo = { ice: 14, grain: 6, parts: 3 };
+    state.fuel = 88;
+    state.day = 21;
+    state.rep = { meridian: 58, ember: 12, choir: 47 };
+    state.treaties = { meridian: true, choir: true };
+    state.modules = { market: true, refinery: true };
+    state.officers = { broker: true, navigator: true };
+    ship.x = haven.x;
+    ship.y = haven.y + haven.radius + 90;
+    ship.angle = -Math.PI / 2;
+    addLog(log, 'Built the Market Hall — Haven sells 15% better now.', 'found');
+    addLog(log, 'Built the Refinery — 2 Water Ice becomes 1 Machine Part.', 'found');
+    addLog(log, 'Broker Vex aboard — +8% on every sale in the Reach.', 'found');
+    addLog(log, 'Day 21 — two modules left, then the charter is in reach.', '');
     state.camera = { x: ship.x, y: ship.y };
+    state.panelMode = 'build';
     return;
   }
+  // Unknown shot: play from the title like a normal launch.
+  state.mode = 'title';
 }

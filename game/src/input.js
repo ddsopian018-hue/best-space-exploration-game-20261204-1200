@@ -1,24 +1,24 @@
-// Keyboard + mouse input. WASD/arrows fly, mouse aims the nose, hold
-// click or Space to fire, E salvages and rescues, F docks at a station,
-// G takes an open gate, 1-9 buys in the shop, Esc closes it.
+// Keyboard + mouse input. WASD/arrows thrust, click a station to fly
+// there, F docks, T trades, D talks diplomacy, B builds at home,
+// J jumps to a picked station, 1-6 buy, Shift+1-6 sell, A autopilot,
+// P pause, M mute, R restart, Esc closes panels.
 export function createInput() {
   return {
-    left: false, right: false, thrust: false, fire: false, salvage: false,
-    mouseX: 0, mouseY: 0, mouseAim: false, clicked: false,
+    left: false, right: false, thrust: false,
+    mouseX: 0, mouseY: 0, clicked: false, clickX: 0, clickY: 0,
   };
 }
 
-export function bindInput(input, canvas) {
+export function bindInput(input, canvas, onKey) {
   const keys = {};
   const update = () => {
     input.left = !!(keys['ArrowLeft'] || keys['KeyA']);
     input.right = !!(keys['ArrowRight'] || keys['KeyD']);
     input.thrust = !!(keys['ArrowUp'] || keys['KeyW']);
-    input.fire = !!(keys['Space'] || input.clicked);
-    input.salvage = !!keys['KeyE'];
   };
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Space') e.preventDefault();
+    if (!e.repeat) onKey(e.code, e.shiftKey);
     keys[e.code] = true;
     update();
   });
@@ -27,11 +27,15 @@ export function bindInput(input, canvas) {
     const r = canvas.getBoundingClientRect();
     input.mouseX = e.clientX - r.left;
     input.mouseY = e.clientY - r.top;
-    input.mouseAim = true;
   });
   canvas.addEventListener('mousedown', (e) => {
-    if (e.button === 0) { input.clicked = true; update(); }
+    if (e.button === 0) {
+      const r = canvas.getBoundingClientRect();
+      input.clicked = true;
+      input.clickX = e.clientX - r.left;
+      input.clickY = e.clientY - r.top;
+    }
   });
-  window.addEventListener('mouseup', () => { input.clicked = false; update(); });
+  window.addEventListener('mouseup', () => { input.clicked = false; });
   return keys;
 }

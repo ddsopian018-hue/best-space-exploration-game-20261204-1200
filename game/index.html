@@ -3,73 +3,69 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Void Reapers — Hunt, Salvage, Crew the Rim</title>
+<title>Starlight Bazaar — Trade the Reach</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #04060e; font-family: "Segoe UI", Verdana, sans-serif; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #05070f; font-family: "Segoe UI", Verdana, sans-serif; }
   #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   #hud { position: fixed; top: 0; left: 0; right: 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
-    padding: 10px 14px; color: #dfe9ff; background: linear-gradient(180deg, rgba(4,7,16,.92), rgba(4,7,16,.55) 80%, transparent);
+    padding: 10px 14px; color: #dfe9ff; background: linear-gradient(180deg, rgba(5,7,15,.92), rgba(5,7,15,.55) 80%, transparent);
     font-size: 14px; pointer-events: none; z-index: 5; }
-  #hud .title { font-weight: 700; letter-spacing: 2px; color: #ff5c7a; font-size: 17px; margin-right: 6px; }
+  #hud .title { font-weight: 700; letter-spacing: 2px; color: #ffd166; font-size: 17px; margin-right: 6px; }
   #hud .stat { background: rgba(20,32,64,.85); border: 1px solid #35507e; border-radius: 6px; padding: 4px 10px; white-space: nowrap; }
   #hud .stat b { color: #7ee0ff; }
   #hud .stat.warn b { color: #ff9d5c; }
   #hud .stat.good b { color: #8dff9e; }
-  #bossbar { position: fixed; top: 56px; left: 50%; transform: translateX(-50%); width: 520px; max-width: 80vw;
-    color: #fff; font-size: 13px; font-weight: 700; letter-spacing: 2px; text-align: center; z-index: 5; display: none; }
-  #bossbar .boss-fill { height: 10px; background: #ff5c7a; border-radius: 5px; margin-top: 4px; transition: width .2s; }
-  #log { position: fixed; left: 14px; bottom: 12px; width: 360px; max-height: 210px; overflow: hidden;
+  #log { position: fixed; left: 14px; bottom: 12px; width: 380px; max-height: 220px; overflow: hidden;
     background: rgba(6,10,22,.82); border: 1px solid #2c4266; border-radius: 8px; padding: 8px 10px;
     color: #c9d8f2; font-size: 13px; line-height: 1.45; z-index: 5; pointer-events: none; }
-  #log h3 { margin: 0 0 4px; font-size: 12px; letter-spacing: 2px; color: #ff5c7a; }
+  #log h3 { margin: 0 0 4px; font-size: 12px; letter-spacing: 2px; color: #ffd166; }
   #log p { margin: 2px 0; }
   #log .found { color: #8dff9e; }
   #log .alert { color: #ff9d5c; }
-  #panel { position: fixed; right: 14px; bottom: 12px; width: 310px; background: rgba(6,10,22,.82);
-    border: 1px solid #2c4266; border-radius: 8px; padding: 10px 12px; color: #dfe9ff; font-size: 13px; z-index: 5; pointer-events: none; }
-  #panel h3 { margin: 0 0 4px; font-size: 12px; letter-spacing: 2px; color: #7ee0ff; }
-  #panel p { margin: 3px 0; }
-  #banner { position: fixed; left: 50%; top: 44%; transform: translate(-50%,-50%); text-align: center; color: #fff;
-    text-shadow: 0 2px 18px rgba(0,0,0,.9); z-index: 6; pointer-events: none; width: 820px; }
-  #banner h1 { font-size: 54px; margin: 0; letter-spacing: 8px; color: #ff5c7a; }
+  #panel { position: fixed; right: 14px; bottom: 12px; width: 420px; max-width: 92vw; max-height: 76vh; overflow-y: auto;
+    background: rgba(8,12,26,.96); border: 2px solid #ffd166; border-radius: 10px; padding: 12px 14px;
+    color: #dfe9ff; font-size: 13px; z-index: 8; display: none; }
+  #panel h3 { margin: 0 0 6px; font-size: 13px; letter-spacing: 2px; color: #ffd166; }
+  #panel p { margin: 4px 0; }
+  #panel .dim { color: #9db4dd; font-size: 12px; }
+  #panel .alert { color: #ff9d5c; }
+  #panel .trow { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start;
+    border-top: 1px solid #2c4266; padding: 7px 0; }
+  #panel .trow:first-of-type { border-top: none; }
+  #panel button { display: inline-block; margin: 2px 2px 2px 0; padding: 5px 9px;
+    background: rgba(20,32,64,.9); border: 1px solid #35507e; border-radius: 6px; color: #dfe9ff;
+    font-size: 12px; cursor: pointer; }
+  #panel button:hover:not(:disabled) { border-color: #ffd166; background: rgba(40,56,100,.95); }
+  #panel button:disabled { opacity: .45; cursor: default; }
+  #panel .repbar { height: 8px; background: #16213a; border-radius: 4px; margin-top: 4px; overflow: hidden; }
+  #panel .repbar div { height: 100%; }
+  #banner { position: fixed; left: 50%; top: 42%; transform: translate(-50%,-50%); text-align: center; color: #fff;
+    text-shadow: 0 2px 18px rgba(0,0,0,.9); z-index: 6; pointer-events: none; width: 860px; max-width: 92vw; }
+  #banner h1 { font-size: 54px; margin: 0; letter-spacing: 8px; color: #ffd166; }
   #banner p { font-size: 18px; margin: 8px 0; color: #dfe9ff; }
   #banner .keys { font-size: 14px; color: #9db4dd; }
   #toast { position: fixed; left: 50%; top: 100px; transform: translateX(-50%); background: rgba(10,20,44,.92);
     border: 1px solid #ffd166; color: #ffe9a8; border-radius: 8px; padding: 8px 16px; font-size: 15px; z-index: 7;
     display: none; pointer-events: none; }
-  #shop { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); width: 560px; max-width: 92vw;
-    max-height: 78vh; overflow-y: auto; background: rgba(8,12,26,.97); border: 2px solid #ffd166; border-radius: 10px;
-    padding: 14px 18px; color: #dfe9ff; z-index: 8; display: none; }
-  #shop h2 { margin: 0 0 8px; color: #ffd166; letter-spacing: 2px; font-size: 18px; }
-  #shop-list button { display: block; width: 100%; text-align: left; margin: 4px 0; padding: 7px 10px;
-    background: rgba(20,32,64,.9); border: 1px solid #35507e; border-radius: 6px; color: #dfe9ff;
-    font-size: 13px; cursor: pointer; }
-  #shop-list button:hover:not(:disabled) { border-color: #ffd166; background: rgba(40,56,100,.95); }
-  #shop-list button:disabled { opacity: .45; cursor: default; }
-  #shop-list button span { color: #9db4dd; }
-  #shop .shop-note { color: #9db4dd; font-size: 12px; margin: 6px 0 0; }
   #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="Void Reapers: hunt pirates, salvage wrecks, rescue crew, buy upgrades, kill three bosses across five sectors"></canvas>
+<canvas id="game" aria-label="Starlight Bazaar: trade six goods across five stations, charm three factions, build Haven Market into the grand bazaar"></canvas>
 <div id="hud">
-  <span class="title">VOID REAPERS</span>
-  <span class="stat" id="st-hull">HULL <b>100/100</b></span>
-  <span class="stat" id="st-shield">SHIELD <b>50/50</b></span>
+  <span class="title">STARLIGHT BAZAAR</span>
+  <span class="stat" id="st-credits">CREDITS <b>300 cr</b></span>
+  <span class="stat" id="st-worth">NET WORTH <b>300 cr</b></span>
+  <span class="stat" id="st-cargo">CARGO <b>0/40</b></span>
   <span class="stat" id="st-fuel">FUEL <b>100</b></span>
-  <span class="stat" id="st-credits">CREDITS <b>40</b></span>
-  <span class="stat" id="st-parts">PARTS <b>0</b></span>
-  <span class="stat" id="st-sector">SECTOR <b>1/5</b></span>
-  <span class="stat" id="st-crew">CREW <b>0/8</b></span>
-  <span class="stat" id="st-ship">SHIP <b>SKIFF</b></span>
+  <span class="stat" id="st-day">DAY <b>1/30</b></span>
+  <span class="stat" id="st-rep">REP <b>—</b></span>
+  <span class="stat" id="st-hold">HOLD <b>empty</b></span>
 </div>
-<div id="bossbar"></div>
-<div id="log"><h3>REAPER'S LOG</h3><div id="log-lines"></div></div>
-<div id="panel"><h3 id="panel-title">BRIEF</h3><div id="panel-body"></div></div>
+<div id="log"><h3>TRADER'S LOG</h3><div id="log-lines"></div></div>
+<div id="panel"><h3 id="panel-title">PANEL</h3><div id="panel-body"></div></div>
 <div id="banner"></div>
 <div id="toast"></div>
-<div id="shop"><h2>HAVEN RING — SHOP &amp; SHIPYARD</h2><div id="shop-list"></div></div>
 <p id="status" role="status" aria-live="polite"></p>
 <script type="module" src="./src/main.js"></script>
 </body>

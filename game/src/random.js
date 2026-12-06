@@ -1,14 +1,13 @@
-// Seeded random numbers, so a screenshot seed always builds the same sky
-// and the same sector layout. Mulberry32: small, fast, good enough for
-// placement, names and spawn picks.
+// Seeded random numbers, so a screenshot seed always builds the same
+// sky, the same prices and the same rumours. A tiny deterministic
+// generator: the same seed, the same Reach, every run.
 export function makeRng(seed) {
-  let s = seed >>> 0;
-  if (s === 0) s = 0x6d2b79f5;
+  let s = (seed >>> 0) || 0x9e3779b9;
   return function next() {
     s = (s + 0x6d2b79f5) >>> 0;
     let t = s;
     t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    t = (t + Math.imul(t ^ (t >>> 7), t | 61)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
@@ -34,4 +33,16 @@ export function shuffle(rng, arr) {
     out[j] = tmp;
   }
   return out;
+}
+
+// Weighted pick: entries are [value, weight]. Used for daily events.
+export function pickWeighted(rng, entries) {
+  let total = 0;
+  for (const [, w] of entries) total += w;
+  let roll = rng() * total;
+  for (const [v, w] of entries) {
+    roll -= w;
+    if (roll <= 0) return v;
+  }
+  return entries[entries.length - 1][0];
 }

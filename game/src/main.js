@@ -1,22 +1,21 @@
-// VOID REAPERS — game loop, HUD, shop, autopilot and win/lose.
-// Hunt pirates, strip wrecks for salvage, rescue and hire crew, buy
-// guns, hulls and upgrades at stations, kill three bosses across five
-// sectors, and take the gate home a legend.
-import { CONFIG, SHIPS, WEAPONS, UPGRADES, SECTORS, BOSSES } from './config.js';
+// STARLIGHT BAZAAR — game loop, HUD, panels, events, autopilot and
+// win/lose. Buy low, sell high, charm the factions, build Haven Market
+// into the grand bazaar of the Reach — and do it in 30 days.
+import { GAME, GOODS, FACTIONS, OFFICERS, RUMOURS } from './config.js';
 import { makeRng, pick } from './random.js';
-import { buildSector, nearestOf, sectorCleared } from './world.js';
-import { createShip, updateShip, damageShip, regenShip } from './ship.js';
-import { makeBoss, spawnTick, updateEnemies } from './enemies.js';
-import { fireWeapon, updateCombat, explode, addFloater } from './combat.js';
-import { createCrew, addCrewMember, crewCount, rebuildStats, randomRole } from './crew.js';
-import { shopCatalogue, buyItem } from './shop.js';
+import { buildWorld, dawn, nearestStation, nearestOf } from './world.js';
+import { createShip, updateShip, jumpCost, jumpTo } from './ship.js';
+import { buyGood, sellGood, bestMargin, netWorth, cargoUsed, holdMax, unitPrice } from './trade.js';
+import { changeRep, giveGift, signTreaty, canDock, declareEmbargo } from './diplomacy.js';
+import { buildModule, refineIce, hireOfficer, modulesBuilt, treatiesSigned } from './station.js';
 import { createLog, addLog, renderLog } from './log.js';
 import { drawScene } from './render.js';
 import { createInput, bindInput } from './input.js';
 import {
-  createAudio, playLaser, playEnemyLaser, playExplosion, playSalvage,
-  playCoin, playAlarm, playRescue, playHit, playBuy, updateMusic,
+  createAudio, playCoin, playBuy, playSell, playTreaty, playDock,
+  playError, playJump, updateMusic,
 } from './audio.js';
+import { renderHud, renderTrade, renderDiplomacy, renderBuild, renderEvent, hidePanel, showBanner, hideBanner, showToast } from './ui.js';
 import { applyShot } from './shots.js';
 
 const params = new URLSearchParams(location.search);
@@ -29,77 +28,55 @@ const ctx = canvas.getContext('2d');
 
 const state = {
   rng: makeRng(seed),
-  world: buildSector(seed, 0),
+  world: buildWorld(seed),
   ship: createShip(),
-  crew: createCrew(),
-  stats: null,
-  credits: 40,
-  parts: 0,
-  weaponTier: 0,
-  upgrades: [],
-  enemies: [],
-  bullets: [],
-  ebullets: [],
-  particles: [],
-  floaters: [],
-  loot: [],
-  salvage: { target: null, progress: 0 },
-  mode: 'title', // title | playing | shop | paused | won | dead
-  sector: 1,
-  kills: 0,
-  salvageTotal: 0,
-  rescuedTotal: 0,
-  camera: { x: 0, y: 0 },
+  stats: { trades: 0, spent: 0, earned: 0, gifts: 0, treaties: 0, modules: 0, jumps: 0, derelicts: 0 },
+  credits: GAME.startCredits,
+  cargo: {},
+  fuel: GAME.startFuel,
+  day: 1,
+  maxDays: GAME.maxDays,
+  rep: { meridian: 0, ember: 0, choir: 0 },
+  treaties: {},
+  modules: {},
+  officers: {},
+  mode: 'title', // title | playing | trade | diplomacy | build | event | paused | won | lost
+  panel: null,
+  event: null,
+  docked: null,
+  camera: { x: 700, y: 1280 },
   time: 0,
   autopilot: false,
   autopilotTarget: null,
-  bossAnnounced: false,
-  gateAnnounced: false,
-  warnedLowHull: false,
-  score: 0,
+  netWorth: GAME.startCredits,
+  modulesBuilt: 0,
+  treatiesSigned: 0,
+  goalNetWorth: GAME.goalNetWorth,
+  goalModules: GAME.goalModules,
+  goalTreaties: GAME.goalTreaties,
+  warnedFuel: false,
+  stranded: false,
 };
-state.rebuildStats = () => {
-  state.stats = rebuildStats(state.crew, state.upgrades, UPGRADES);
-  return state.stats;
-};
-state.rebuildStats();
 
 const log = createLog();
 const input = createInput();
 const audio = createAudio();
 state.log = log; // shots.js reads the log off the run state
-bindInput(input, canvas);
+bindInput(input, canvas, onKey);
 
-const hud = {
-  hull: document.getElementById('st-hull'),
-  shield: document.getElementById('st-shield'),
-  fuel: document.getElementById('st-fuel'),
-  credits: document.getElementById('st-credits'),
-  parts: document.getElementById('st-parts'),
-  sector: document.getElementById('st-sector'),
-  crew: document.getElementById('st-crew'),
-  ship: document.getElementById('st-ship'),
-};
 const logEl = document.getElementById('log-lines');
 const bannerEl = document.getElementById('banner');
-const panelTitle = document.getElementById('panel-title');
-const panelBody = document.getElementById('panel-body');
-const toastEl = document.getElementById('toast');
 const statusEl = document.getElementById('status');
-const shopEl = document.getElementById('shop');
-const shopListEl = document.getElementById('shop-list');
-const bossBarEl = document.getElementById('bossbar');
 
 let toastTimer = 0;
 function toast(text) {
-  toastEl.textContent = text;
-  toastEl.style.display = 'block';
+  showToast(text);
   toastTimer = 3;
 }
 
-addLog(log, 'VOID REAPERS on station. Five sectors, three bosses, one last job.', '');
-addLog(log, 'WASD — thrust · mouse — aim · click / Space — fire · E — salvage / rescue.', '');
-addLog(log, 'Kill pirates, strip wrecks, crew up, and spend it all at Haven Ring.', '');
+addLog(log, 'STARLIGHT BAZAAR — the Reach is open. 30 days to make a fortune.', '');
+addLog(log, 'WASD — thrust · click a station to fly there · J — jump · F — dock.', '');
+addLog(log, 'Buy low, sell high, charm the factions, build Haven Market.', '');
 
 function resize() {
   canvas.width = window.innerWidth;
@@ -111,28 +88,35 @@ resize();
 function startGame() {
   if (state.mode !== 'title') return;
   state.mode = 'playing';
-  bannerEl.innerHTML = '';
-  addLog(log, 'Run started. Nearest pirates are already closing in.', '');
+  hideBanner();
+  addLog(log, 'Charter signed. Day 1 of 30 — make the Reach pay.', '');
   playBuy(audio);
 }
 
 function scoreRun() {
-  return state.credits + state.parts * 5 + state.kills * 10
-    + state.rescuedTotal * 25 + (state.sector - 1) * 200
-    + (state.mode === 'won' ? 500 : 0);
+  return netWorth(state) + state.stats.treaties * 200 + state.stats.modules * 150
+    + (state.mode === 'won' ? 1000 : 0);
 }
 
 function endRun(won) {
-  state.mode = won ? 'won' : 'dead';
+  state.mode = won ? 'won' : 'lost';
   state.score = scoreRun();
+  hidePanel();
   if (won) {
-    bannerEl.innerHTML = `<h1>RIM RECLAIMED</h1><p>KARGHUL is scrap. Five sectors, ${state.kills} kills, ${crewCount(state.crew)} crew aboard.<br>Score ${state.score} · ${state.credits} credits · ${state.parts} parts · ${state.salvageTotal} wrecks stripped</p><p class="keys">Press R to run it again</p>`;
-    addLog(log, 'THE RIM IS RECLAIMED. The Reapers fly home legends.', 'found');
-    playRescue(audio);
+    showBanner(`<h1>BAZAAR MASTER</h1><p>The charter is met — ${netWorth(state).toLocaleString('en-US')} cr net worth, ${modulesBuilt(state)} modules, ${treatiesSigned(state)} treaty.<br>Haven Market is the grand bazaar of the Reach, and it is yours.<br>Score ${state.score}</p><p class="keys">Press R to trade it all again</p>`);
+    addLog(log, 'BAZAAR MASTER. The Reach trades on your name now.', 'found');
+    playTreaty(audio);
   } else {
-    bannerEl.innerHTML = `<h1>SHIP LOST</h1><p>The hull gave out in sector ${state.sector} — ${state.kills} kills, ${state.credits} credits banked.<br>Score ${state.score}</p><p class="keys">Press R to run it again</p>`;
-    addLog(log, 'Hull breach. The Reapers go down fighting.', 'alert');
-    playExplosion(audio, true);
+    showBanner(`<h1>SEASON OVER</h1><p>Day ${GAME.maxDays} ends with ${netWorth(state).toLocaleString('en-US')} cr net worth — short of the ${GAME.goalNetWorth.toLocaleString('en-US')} cr charter.<br>Score ${state.score} · ${state.stats.trades} trades · ${state.stats.treaties} treaties</p><p class="keys">Press R to run the season again</p>`);
+    addLog(log, 'The season closes. The Reach keeps its secrets — for now.', 'alert');
+    playError(audio);
+  }
+}
+
+function checkWin() {
+  if (state.mode !== 'playing' && state.mode !== 'trade' && state.mode !== 'diplomacy' && state.mode !== 'build') return;
+  if (netWorth(state) >= GAME.goalNetWorth && treatiesSigned(state) >= GAME.goalTreaties && modulesBuilt(state) >= GAME.goalModules) {
+    endRun(true);
   }
 }
 
@@ -141,214 +125,450 @@ function restart() {
   location.search = q;
 }
 
-function openShop() {
+// ---- docking & panels ----
+
+function tryDock() {
   if (state.mode !== 'playing') return;
-  state.mode = 'shop';
-  state.shopItems = shopCatalogue(state);
-  renderShop();
-  shopEl.style.display = 'block';
-}
-
-function closeShop() {
-  if (state.mode !== 'shop') return;
-  state.mode = 'playing';
-  shopEl.style.display = 'none';
-}
-
-function renderShop() {
-  const station = nearestStation();
-  shopListEl.innerHTML = state.shopItems.map((item, i) => `
-    <button data-i="${i}" ${state.credits < item.price ? 'disabled' : ''}>
-      <b>${i + 1}. ${item.name}</b> — ${item.price} cr<br><span>${item.desc}</span>
-    </button>`).join('')
-    + `<p class="shop-note">Credits ${state.credits} · Parts ${state.parts} · Crew ${crewCount(state.crew)}/${state.crew.slots} · ${station ? station.name : 'Station'}</p>`
-    + '<p class="shop-note">Keys 1-9 buy · Esc closes · F refuels are listed above</p>';
-  shopListEl.querySelectorAll('button').forEach((btn) => {
-    btn.addEventListener('click', () => buyShopItem(Number(btn.dataset.i)));
-  });
-}
-
-function buyShopItem(i) {
-  const item = state.shopItems[i];
-  if (!item) return;
-  const res = buyItem(state, item);
-  if (res.ok) {
-    addLog(log, res.text, 'found');
-    playBuy(audio);
-  } else {
-    toast(res.reason);
-    playHit(audio);
-  }
-  state.shopItems = shopCatalogue(state);
-  renderShop();
-}
-
-function nearestStation() {
-  return nearestOf(state.world.stations, state.ship.x, state.ship.y, CONFIG.dockRange);
-}
-
-function tryRescue() {
-  const pod = nearestOf(state.world.pods, state.ship.x, state.ship.y, CONFIG.podRange, (p) => !p.rescued);
-  if (!pod) return;
-  if (state.crew.members.length >= state.crew.slots) {
-    toast('No free berths — buy Crew Quarters at a station.');
+  const station = nearestStation(state.world, state.ship.x, state.ship.y, GAME.dockRange);
+  if (!station) { toast('Fly close to a station to dock.'); return; }
+  if (!canDock(state, station)) {
+    toast(`${station.name} bars you — rep ${state.rep[station.faction]}. Gift your way back in.`);
+    playError(audio);
     return;
   }
-  pod.rescued = true;
-  const role = randomRole(state.rng);
-  const member = addCrewMember(state.crew, role);
-  state.rescuedTotal += 1;
-  state.rebuildStats();
-  addLog(log, `Rescued ${member.name} from a pod — ${role} joins the crew.`, 'found');
-  playRescue(audio);
-  addFloater(state, pod.x, pod.y - 24, `${member.name} · ${role}`, '#8dff9e');
+  state.docked = station;
+  state.mode = 'trade';
+  state.panel = 'trade';
+  renderTrade(state, station, onPanelAction);
+  addLog(log, `Docked at ${station.name}. ${station.blurb}`, 'found');
+  playDock(audio);
 }
 
-function tryGate() {
-  const gate = state.world.gate;
-  if (!gate.open) { toast('The gate is locked — clear the sector first.'); return; }
-  if (Math.hypot(gate.x - state.ship.x, gate.y - state.ship.y) > CONFIG.gateRange) {
-    toast('Fly to the warp gate to jump on.');
-    return;
-  }
-  nextSector();
-}
-
-function nextSector() {
-  state.sector += 1;
-  state.world = buildSector(seed, state.sector - 1);
-  state.enemies = [];
-  state.bullets = [];
-  state.ebullets = [];
-  state.loot = [];
-  state.salvage = { target: null, progress: 0 };
-  state.bossAnnounced = false;
-  state.gateAnnounced = false;
-  state.ship.x = state.world.stations[0].x + 140;
-  state.ship.y = state.world.stations[0].y;
-  state.ship.vx = 0;
-  state.ship.vy = 0;
-  state.camera = { x: state.ship.x, y: state.ship.y };
-  addLog(log, `Warped into ${state.world.def.name} — ${state.world.def.flavor}`, 'found');
-  playAlarm(audio);
-  toast(`SECTOR ${state.sector}/5 — ${state.world.def.name}`);
-}
-
-window.addEventListener('keydown', (e) => {
-  if (e.code === 'Enter' || e.code === 'Space') startGame();
-  if (e.code === 'KeyR' && (state.mode === 'won' || state.mode === 'dead')) restart();
-  if (e.code === 'KeyP' && state.mode === 'playing') {
-    state.mode = 'paused';
-    bannerEl.innerHTML = '<h1>PAUSED</h1><p class="keys">Press P to resume</p>';
-  } else if (e.code === 'KeyP' && state.mode === 'paused') {
+function closePanel() {
+  if (state.mode === 'trade' || state.mode === 'diplomacy' || state.mode === 'build' || state.mode === 'event') {
     state.mode = 'playing';
-    bannerEl.innerHTML = '';
+    state.panel = null;
+    state.event = null;
+    hidePanel();
   }
-  if (e.code === 'KeyM') { audio.muted = !audio.muted; toast(audio.muted ? 'Sound off' : 'Sound on'); }
-  if (e.code === 'KeyA') {
-    state.autopilot = !state.autopilot;
-    toast(state.autopilot ? 'Autopilot demo on' : 'Autopilot off');
-    if (state.autopilot && state.mode === 'title') startGame();
+}
+
+function onPanelAction(d) {
+  const station = state.docked;
+  let res = null;
+  if (d.act === 'buy' && station) {
+    res = buyGood(state, station, d.good, d.n === '5' ? 5 : 1);
+    if (res.ok) playBuy(audio); else playError(audio);
+  } else if (d.act === 'sell' && station) {
+    const qty = d.n === 'all' ? (state.cargo[d.good] || 0) : 1;
+    if (qty <= 0) { toast(`You hold no ${d.good}.`); return; }
+    res = sellGood(state, station, d.good, qty);
+    if (res.ok) playSell(audio); else playError(audio);
+  } else if (d.act === 'fuel' && station) {
+    const need = Math.floor(100 - state.fuel);
+    const cost = Math.min(state.credits, need * GAME.refuelPrice);
+    if (cost <= 0) { toast('Tanks are full.'); return; }
+    state.credits -= cost;
+    state.fuel += cost;
+    res = { ok: true, msg: `Refuelled ${cost} units at ${station.name} for ${cost} cr.` };
+    playBuy(audio);
+  } else if (d.act === 'gift') {
+    res = giveGift(state, d.faction, Number(d.n));
+    if (res.ok) playCoin(audio); else playError(audio);
+  } else if (d.act === 'treaty') {
+    res = signTreaty(state, d.faction);
+    if (res.ok) playTreaty(audio); else playError(audio);
+  } else if (d.act === 'module') {
+    res = buildModule(state, d.mod);
+    if (res.ok) playTreaty(audio); else playError(audio);
+  } else if (d.act === 'refine') {
+    res = refineIce(state);
+    if (res.ok) playBuy(audio); else playError(audio);
+  } else if (d.act === 'officer') {
+    const officer = OFFICERS.find((o) => o.id === d.off);
+    if (officer) {
+      res = hireOfficer(state, officer);
+      if (res.ok) playTreaty(audio); else playError(audio);
+    }
+  } else if (d.act === 'event' && state.event) {
+    const choice = state.event.choices[Number(d.i)];
+    if (choice) {
+      closePanel();
+      choice.apply(state);
+      return;
+    }
   }
-  if (e.code === 'KeyF' && state.mode === 'playing' && nearestStation()) openShop();
-  if (e.code === 'KeyG' && state.mode === 'playing') tryGate();
-  if (e.code === 'KeyE' && state.mode === 'playing') tryRescue();
-  if (e.code === 'Escape' && state.mode === 'shop') closeShop();
-  if (state.mode === 'shop' && /^Digit[1-9]$/.test(e.code)) {
-    buyShopItem(Number(e.code.slice(5)) - 1);
+  if (res) {
+    addLog(log, res.msg, res.ok ? 'found' : 'alert');
+    if (!res.ok) toast(res.msg);
   }
-});
-canvas.addEventListener('click', () => { if (state.mode === 'title') startGame(); });
+  // Re-render whichever panel is open, so the numbers never go stale.
+  if (state.mode === 'trade' && station) renderTrade(state, station, onPanelAction);
+  else if (state.mode === 'diplomacy') renderDiplomacy(state, onPanelAction);
+  else if (state.mode === 'build') renderBuild(state, onPanelAction);
+  updateHud();
+  checkWin();
+}
+
+function openDiplomacy() {
+  if (state.mode !== 'playing') return;
+  state.mode = 'diplomacy';
+  state.panel = 'diplomacy';
+  renderDiplomacy(state, onPanelAction);
+}
+
+function openBuild() {
+  if (state.mode !== 'playing') return;
+  const home = state.world.stations.find((s) => s.home);
+  if (Math.hypot(home.x - state.ship.x, home.y - state.ship.y) > GAME.dockRange) {
+    toast('Build at Haven Market — fly home first.');
+    return;
+  }
+  state.mode = 'build';
+  state.panel = 'build';
+  renderBuild(state, onPanelAction);
+}
+
+// ---- jumping, dawn, events ----
+
+function tryJump() {
+  if (state.mode !== 'playing') return;
+  const target = state.autopilotTarget;
+  if (!target || !target.name || !target.demand) {
+    toast('Click a station first, then J to jump to it.');
+    return;
+  }
+  const res = jumpTo(state, target);
+  if (!res.ok) { toast(res.msg); playError(audio); return; }
+  state.stats.jumps += 1;
+  addLog(log, res.msg, '');
+  playJump(audio);
+  advanceDay();
+}
+
+function advanceDay() {
+  const rng = dawn(state.world, state);
+  // One rumour bends a market each dawn.
+  const rumour = pick(rng, RUMOURS);
+  let good = rumour.good === true ? pick(rng, GOODS).id : rumour.good;
+  let stationId = rumour.station === true ? pick(rng, state.world.stations).id : rumour.station;
+  const station = stationId ? state.world.stations.find((s) => s.id === stationId) : null;
+  state.world.rumour = { text: rumour.text, good, station: stationId, mult: rumour.mult, daysLeft: 1 };
+  const text = rumour.text
+    .replace('{good}', GOODS.find((g) => g.id === good).name)
+    .replace('{station}', station ? station.name : 'the Reach');
+  addLog(log, `Day ${state.day} — ${text}`, 'alert');
+  // A fresh embargo sometimes lands with the dawn.
+  if (rng() < 0.22 && !state.world.embargo) {
+    const msg = declareEmbargo(state.world, rng, FACTIONS, GOODS);
+    addLog(log, msg, 'alert');
+  }
+  if (state.day > GAME.maxDays) { endRun(false); return; }
+  // A drifting encounter on some jumps.
+  if (rng() < 0.4) rollEncounter(rng);
+  checkWin();
+}
+
+function rollEncounter(rng) {
+  const kind = pick(rng, ['derelict', 'customs', 'toll', 'merchant']);
+  if (kind === 'derelict') {
+    const d = state.world.derelicts.find((x) => !x.looted);
+    if (!d) return;
+    state.event = {
+      title: 'DERELICT ON SCOPES',
+      text: `${d.name} drifts dead ahead, holds cracked open. Search it?`,
+      choices: [
+        { label: 'Search the wreck', apply: (s) => {
+          d.looted = true;
+          s.credits += d.value;
+          s.stats.derelicts += 1;
+          addLog(log, `Searched ${d.name} — +${d.value} cr in sealed cargo.`, 'found');
+          playCoin(audio);
+        } },
+        { label: 'Leave it drifting', apply: () => addLog(log, 'Left the derelict to the void.', '') },
+      ],
+    };
+  } else if (kind === 'customs') {
+    state.event = {
+      title: 'CUSTOMS INSPECTION',
+      text: 'A Meridian cutter pulls alongside. “Manifest, trader.” A 20 cr inspection fee — or refuse and lose standing.',
+      choices: [
+        { label: 'Pay the 20 cr fee', apply: (s) => {
+          if (s.credits >= 20) { s.credits -= 20; addLog(log, 'Paid the customs fee. The cutter waves you on.', ''); }
+          else { addLog(log, 'Could not pay the fee — the cutter fines you 10 cr anyway.', 'alert'); s.credits = Math.max(0, s.credits - 10); }
+        } },
+        { label: 'Refuse — lose 8 Meridian rep', apply: (s) => {
+          changeRep(s, 'meridian', -8);
+          addLog(log, 'Refused inspection. Meridian rep -8. The cutter logs your hull.', 'alert');
+        } },
+      ],
+    };
+  } else if (kind === 'toll') {
+    state.event = {
+      title: 'CARTEL TOLL',
+      text: 'An Ember skiff blocks the lane. “Toll’s 30 cr, trader. Or turn around.”',
+      choices: [
+        { label: 'Pay 30 cr', apply: (s) => {
+          if (s.credits >= 30) { s.credits -= 30; addLog(log, 'Paid the Cartel toll. The skiff peels away.', ''); }
+          else { addLog(log, 'Too broke to pay — the skiff takes 15 cr and leaves.', 'alert'); s.credits = Math.max(0, s.credits - 15); }
+        } },
+        { label: 'Outrun it — burn 10 fuel', apply: (s) => {
+          s.fuel = Math.max(0, s.fuel - 10);
+          changeRep(s, 'ember', -5);
+          addLog(log, 'Outran the toll skiff — 10 fuel gone, Ember rep -5.', 'alert');
+        } },
+      ],
+    };
+  } else {
+    const m = state.world.merchant;
+    if (m.met) return;
+    state.event = {
+      title: 'WANDERING MERCHANT',
+      text: `Merchant Qo hails you: “${m.qty} ${GOODS.find((g) => g.id === m.good).name}, half the market price, one time only. Yours for ${Math.round(GOODS.find((g) => g.id === m.good).base * 0.5 * m.qty)} cr.”`,
+      choices: [
+        { label: 'Buy the lot', apply: (s) => {
+          const good = GOODS.find((g) => g.id === m.good);
+          const cost = Math.round(good.base * 0.5 * m.qty);
+          if (s.credits < cost) { addLog(log, `Qo shrugs — you cannot afford ${cost} cr.`, 'alert'); return; }
+          if (cargoUsed(s) + good.hold * m.qty > holdMax(s)) { addLog(log, 'No hold space for Qo’s lot.', 'alert'); return; }
+          s.credits -= cost;
+          s.cargo[m.good] = (s.cargo[m.good] || 0) + m.qty;
+          m.met = true;
+          addLog(log, `Bought ${m.qty} ${good.name} from Qo for ${cost} cr — half price.`, 'found');
+          playSell(audio);
+        } },
+        { label: 'Wave him off', apply: () => addLog(log, 'Qo shrugs and drifts on. His price was fair.', '') },
+      ],
+    };
+  }
+  state.mode = 'event';
+  state.panel = 'event';
+  renderEvent(state, state.event, onPanelAction);
+}
+
+// ---- nearby encounters: derelict search, merchant hail ----
+
+function trySearch() {
+  if (state.mode !== 'playing') return;
+  const d = nearestOf(state.world.derelicts, state.ship.x, state.ship.y, 150, (x) => !x.looted);
+  if (d) {
+    d.looted = true;
+    state.credits += d.value;
+    state.stats.derelicts += 1;
+    addLog(log, `Searched ${d.name} — +${d.value} cr in sealed cargo.`, 'found');
+    playCoin(audio);
+    updateHud();
+    return;
+  }
+  const m = state.world.merchant;
+  if (!m.met && Math.hypot(m.x - state.ship.x, m.y - state.ship.y) < 150) {
+    state.event = {
+      title: 'WANDERING MERCHANT',
+      text: `Merchant Qo hails you: “${m.qty} ${GOODS.find((g) => g.id === m.good).name}, half the market price, one time only. Yours for ${Math.round(GOODS.find((g) => g.id === m.good).base * 0.5 * m.qty)} cr.”`,
+      choices: [
+        { label: 'Buy the lot', apply: (s) => {
+          const good = GOODS.find((g) => g.id === m.good);
+          const cost = Math.round(good.base * 0.5 * m.qty);
+          if (s.credits < cost) { addLog(log, `Qo shrugs — you cannot afford ${cost} cr.`, 'alert'); return; }
+          if (cargoUsed(s) + good.hold * m.qty > holdMax(s)) { addLog(log, 'No hold space for Qo’s lot.', 'alert'); return; }
+          s.credits -= cost;
+          s.cargo[m.good] = (s.cargo[m.good] || 0) + m.qty;
+          m.met = true;
+          addLog(log, `Bought ${m.qty} ${good.name} from Qo for ${cost} cr — half price.`, 'found');
+          playSell(audio);
+        } },
+        { label: 'Wave him off', apply: () => addLog(log, 'Qo shrugs and drifts on. His price was fair.', '') },
+      ],
+    };
+    state.mode = 'event';
+    state.panel = 'event';
+    renderEvent(state, state.event, onPanelAction);
+    return;
+  }
+  toast('Nothing to search here — fly to a derelict or the merchant.');
+}
+
+// ---- autopilot: a trader that buys low, sells high, builds, signs ----
 
 function autopilotStep(dt) {
   const ship = state.ship;
-  // Dodge first: a bolt closer than 180m AND on a path that actually
-  // crosses the ship means sidestep out of its way for a beat, guns
-  // quiet. Radial bursts mostly miss on their own — only the bolts
-  // genuinely aimed at the hull trigger a dodge, so the pilot keeps
-  // firing instead of burning all its fuel sidestepping.
-  let dodge = null;
-  for (const b of state.ebullets) {
-    const dx = ship.x - b.x;
-    const dy = ship.y - b.y;
-    const d = Math.hypot(dx, dy);
-    if (d > 180 || d < 1) continue;
-    const bl = Math.hypot(b.vx, b.vy) || 1;
-    const closing = (dx * b.vx + dy * b.vy) / (d * bl);
-    if (closing > 0.96) { dodge = b; break; }
-  }
-  if (dodge) {
-    const boltAngle = Math.atan2(dodge.vy, dodge.vx);
-    ship.angle = boltAngle + Math.PI / 2;
-    input.thrust = true;
-    input.fire = false;
-    input.salvage = false;
-    state.autopilotTarget = state.enemies.find((e) => e.boss) || null;
-  } else {
-    // Target priority: a pirate closing in first (adds kill you while you
-    // stare at the boss — the Choir sings drones into being), then the
-    // boss, then the nearest pirate, then the next wreck.
-    const boss = state.enemies.find((e) => e.boss);
-    const pirate = nearestOf(state.enemies, ship.x, ship.y, 4000);
-    const closePirate = nearestOf(state.enemies, ship.x, ship.y, 420, (e) => !e.boss);
-    const wreck = nearestOf(state.world.wrecks, ship.x, ship.y, 4000, (w) => !w.stripped);
-    const stationFar = nearestOf(state.world.stations, ship.x, ship.y, 5000);
-    let target = closePirate || boss || pirate || wreck || null;
-    if (!target && state.credits >= 300 && stationFar) target = stationFar;
-    if (!target && state.world.gate.open) target = state.world.gate;
-    if (!target && (ship.fuel < 45 || ship.hull < ship.hullMax * 0.4)) target = stationFar;
-    state.autopilotTarget = target;
-    if (!target) { input.thrust = false; input.fire = false; }
-    else {
-      const dx = target.x - ship.x;
-      const dy = target.y - ship.y;
-      const dist = Math.hypot(dx, dy);
-      const want = Math.atan2(dy, dx);
-      ship.angle = want;
-      const isEnemy = (boss && target === boss) || (pirate && target === pirate);
-      const inRange = isEnemy ? dist < 520 : dist > 90;
-      input.thrust = inRange;
-      input.fire = !!isEnemy && dist < 560;
-      input.salvage = !isEnemy && wreck && target === wreck && dist < CONFIG.salvageRange;
-      if (isEnemy && dist < 200) input.thrust = false;
+  const station = nearestStation(state.world, ship.x, ship.y, GAME.dockRange);
+  if (station && canDock(state, station)) {
+    // Docked: sell anything with a fat margin, buy the best margin good.
+    let acted = false;
+    for (const [id, qty] of Object.entries(state.cargo)) {
+      const good = GOODS.find((g) => g.id === id);
+      const sell = unitPrice(state, station, good, 'sell');
+      if (sell >= good.base * 1.1) {
+        const res = sellGood(state, station, id, qty);
+        if (res.ok) { addLog(log, `[Auto] ${res.msg}`, 'found'); acted = true; }
+      }
     }
-  }
-  // Auto-refuel at a station when broke on fuel.
-  const station = nearestStation();
-  if (station && ship.fuel < 40 && state.credits > 20) {
-    const need = Math.floor(ship.fuelMax - ship.fuel);
-    const cost = Math.min(state.credits, need * CONFIG.refuelPrice);
-    state.credits -= cost;
-    ship.fuel += cost;
-    addLog(log, `Autopilot refuelled ${cost} units at ${station.name}.`, 'found');
-  }
-  // Auto-shop while docked: weapon first, then a better hull, then the
-  // next upgrade on the list, keeping a 100 cr reserve. A demo pilot that
-  // never spends its 1,000+ credits flies a starter Skiff into boss 2.
-  if (station) {
-    for (let n = 0; n < 4; n++) {
-      const items = shopCatalogue(state).filter((i) => i.price <= state.credits - 100);
-      if (!items.length) break;
-      const pickItem = items.find((i) => i.kind === 'weapon')
-        || items.find((i) => i.kind === 'hull')
-        || items[0];
-      const res = buyItem(state, pickItem);
-      if (!res.ok) break;
-      addLog(log, `[Auto] ${res.text}`, 'found');
+    const best = bestMargin(state);
+    if (best && best.from === station && state.credits > best.buy * 2) {
+      const afford = Math.floor((state.credits - 50) / best.buy);
+      const space = Math.floor((holdMax(state) - cargoUsed(state)) / best.good.hold);
+      const qty = Math.min(afford, space, 10);
+      if (qty > 0) {
+        const res = buyGood(state, station, best.good.id, qty);
+        if (res.ok) { addLog(log, `[Auto] ${res.msg}`, 'found'); acted = true; }
+      }
     }
+    // Refuel, then build or sign when the money is there.
+    if (state.fuel < 60 && state.credits > 40) {
+      const need = Math.floor(100 - state.fuel);
+      const cost = Math.min(state.credits - 20, need);
+      state.credits -= cost;
+      state.fuel += cost;
+      addLog(log, `[Auto] Refuelled ${cost} units.`, 'found');
+    }
+    const home = state.world.stations.find((s) => s.home);
+    if (station === home) {
+      for (const m of ['market', 'refinery', 'shipyard', 'embassy']) {
+        if (!state.modules[m] && state.credits > 400) {
+          const res = buildModule(state, m);
+          if (res.ok) addLog(log, `[Auto] ${res.msg}`, 'found');
+        }
+      }
+    }
+    for (const f of FACTIONS) {
+      if (!state.treaties[f.id] && (state.rep[f.id] || 0) >= (state.modules.embassy ? 20 : 30) && state.credits > 250) {
+        const res = signTreaty(state, f.id);
+        if (res.ok) addLog(log, `[Auto] ${res.msg}`, 'found');
+      }
+    }
+    if (!acted) {
+      // Nothing to do here — jump to the next station and trade there.
+      const next = pickNextStation();
+      if (next && next !== station) {
+        const res = jumpTo(state, next);
+        if (res.ok) {
+          state.stats.jumps += 1;
+          addLog(log, res.msg, '');
+          playJump(audio);
+          advanceDay();
+        } else {
+          state.autopilotTarget = next;
+        }
+      } else {
+        state.autopilotTarget = next;
+      }
+    }
+    return;
   }
-  // The demo pilot also rescues pods and takes open gates, so a watched
-  // demo plays the whole loop instead of stalling at the sector gate.
-  const pod = nearestOf(state.world.pods, ship.x, ship.y, CONFIG.podRange, (p) => !p.rescued);
-  if (pod) tryRescue();
-  if (state.world.gate.open && Math.hypot(state.world.gate.x - ship.x, state.world.gate.y - ship.y) < CONFIG.gateRange) {
-    nextSector();
+  const target = state.autopilotTarget || pickNextStation();
+  state.autopilotTarget = target;
+  // A far station is a jump, not a flight: the demo trades across the
+  // Reach instead of crawling it, and each jump advances the day.
+  if (target && target.demand) {
+    const dist = Math.hypot(target.x - ship.x, target.y - ship.y);
+    if (dist > 700) {
+      const res = jumpTo(state, target);
+      if (res.ok) {
+        state.stats.jumps += 1;
+        addLog(log, res.msg, '');
+        playJump(audio);
+        advanceDay();
+        state.autopilotTarget = null;
+      }
+      return;
+    }
+    if (dist < GAME.dockRange + 40) state.autopilotTarget = null;
   }
 }
 
+function pickNextStation() {
+  const best = bestMargin(state);
+  const holding = Object.keys(state.cargo).length > 0;
+  if (holding && best) return best.to;
+  if (best) return best.from;
+  return state.world.stations.find((s) => s.home);
+}
+
+// ---- keys ----
+
+function onKey(code, shift) {
+  if (code === 'Enter' || code === 'Space') startGame();
+  if (code === 'KeyR' && (state.mode === 'won' || state.mode === 'lost')) restart();
+  if (code === 'KeyP' && state.mode === 'playing') {
+    state.mode = 'paused';
+    showBanner('<h1>PAUSED</h1><p class="keys">Press P to resume</p>');
+  } else if (code === 'KeyP' && state.mode === 'paused') {
+    state.mode = 'playing';
+    hideBanner();
+  }
+  if (code === 'KeyM') { audio.muted = !audio.muted; toast(audio.muted ? 'Sound off' : 'Sound on'); }
+  if (code === 'KeyA') {
+    state.autopilot = !state.autopilot;
+    toast(state.autopilot ? 'Autopilot demo on — the Ledger trades itself' : 'Autopilot off');
+    if (state.autopilot && state.mode === 'title') startGame();
+  }
+  if (code === 'KeyF' && state.mode === 'playing') tryDock();
+  if (code === 'KeyT' && state.mode === 'playing' && state.docked) {
+    state.mode = 'trade';
+    state.panel = 'trade';
+    renderTrade(state, state.docked, onPanelAction);
+  }
+  if (code === 'KeyD' && state.mode === 'playing') openDiplomacy();
+  if (code === 'KeyB' && state.mode === 'playing') openBuild();
+  if (code === 'KeyJ' && state.mode === 'playing') tryJump();
+  if (code === 'KeyE' && state.mode === 'playing') trySearch();
+  if (code === 'Escape') closePanel();
+  if (state.mode === 'trade' && /^Digit[1-6]$/.test(code)) {
+    const good = GOODS[Number(code.slice(5)) - 1];
+    if (good && state.docked) {
+      const res = shift
+        ? sellGood(state, state.docked, good.id, 1)
+        : buyGood(state, state.docked, good.id, 1);
+      addLog(log, res.msg, res.ok ? 'found' : 'alert');
+      if (res.ok) { if (shift) playSell(audio); else playBuy(audio); }
+      renderTrade(state, state.docked, onPanelAction);
+      updateHud();
+      checkWin();
+    }
+  }
+  if (state.mode === 'event' && /^Digit[12]$/.test(code)) {
+    const choice = state.event && state.event.choices[Number(code.slice(5)) - 1];
+    if (choice) {
+      closePanel();
+      choice.apply(state);
+      updateHud();
+    }
+  }
+}
+canvas.addEventListener('click', () => { if (state.mode === 'title') startGame(); });
+
+// Click a station to fly there; click empty space to stop the autopilot.
+canvas.addEventListener('click', (e) => {
+  if (state.mode !== 'playing') return;
+  const r = canvas.getBoundingClientRect();
+  const mx = e.clientX - r.left;
+  const my = e.clientY - r.top;
+  const wx = mx - canvas.width / 2 + state.camera.x;
+  const wy = my - canvas.height / 2 + state.camera.y;
+  const st = nearestStation(state.world, wx, wy, 90);
+  if (st) {
+    state.autopilotTarget = st;
+    toast(`Course set for ${st.name} — J to jump, or fly there.`);
+  } else {
+    state.autopilotTarget = null;
+  }
+});
+
+// ---- frame ----
+
 function update(dt) {
   state.time += dt;
-  if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) toastEl.style.display = 'none'; }
+  if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) document.getElementById('toast').style.display = 'none'; }
+  // The autopilot answers its own encounters: take the first choice and
+  // keep trading, or a demo stalls forever on a modal.
+  if (state.autopilot && state.mode === 'event' && state.event) {
+    const choice = state.event.choices[0];
+    closePanel();
+    choice.apply(state);
+    updateHud();
+    return;
+  }
   if (state.mode === 'title') {
     if (state.autopilot || demo) { state.autopilot = true; startGame(); }
     if (state.mode !== 'playing') return;
@@ -356,79 +576,32 @@ function update(dt) {
   if (state.mode !== 'playing') return;
 
   if (state.autopilot) autopilotStep(dt);
-  else state.autopilotTarget = null;
 
-  // Mouse aim: the nose follows the cursor.
-  if (input.mouseAim) {
-    const wx = input.mouseX - canvas.width / 2 + state.camera.x;
-    const wy = input.mouseY - canvas.height / 2 + state.camera.y;
-    if (Math.hypot(wx - state.ship.x, wy - state.ship.y) > 60) {
-      state.ship.angle = Math.atan2(wy - state.ship.y, wx - state.ship.x);
-    }
+  // Docking lapses once the ship flies clear of the station ring.
+
+  if (state.docked && Math.hypot(state.docked.x - state.ship.x, state.docked.y - state.ship.y) > GAME.dockRange + 120) {
+    state.docked = null;
   }
 
-  const burned = updateShip(state.ship, input, dt, state.stats.speed * (SHIPS.find((s) => s.id === state.ship.classId) || SHIPS[0]).speed);
-  state.ship.fuel = Math.max(0, state.ship.fuel - burned);
-  if (!input.thrust) state.ship.fuel = Math.min(state.ship.fuelMax, state.ship.fuel + CONFIG.fuelTrickle * dt);
-  regenShip(state.ship, dt, state.time, state.stats.hullRegen, CONFIG.shieldRegenRate + state.stats.shieldRegen);
-
-  if (input.fire && fireWeapon(state)) playLaser(audio);
-
-  spawnTick(state, dt);
-  updateEnemies(state, dt);
-  const events = updateCombat(state, dt);
-  for (const ev of events) handleCombatEvent(ev);
-
-  if (state.ship.hull <= 0) { endRun(false); return; }
-  if (state.ship.hull < 30 && !state.warnedLowHull) {
-    state.warnedLowHull = true;
-    addLog(log, 'HULL CRITICAL — break off and refit at a station.', 'alert');
-    playAlarm(audio);
-    toast('HULL CRITICAL — dock at a station.');
+  // Emergency reserve: out of fuel with credits left, burn 10 cr for fuel.
+  if (state.fuel <= 0 && state.credits >= 10 && input.thrust) {
+    state.credits -= 10;
+    state.fuel += 5;
+    addLog(log, 'Emergency reserve burned — 10 cr for 5 fuel.', 'alert');
   }
-  if (state.ship.hull > 45) state.warnedLowHull = false;
-
-  // Boss wakes once the pirate quota is cleared.
-  const def = state.world.def;
-  if (def.boss && state.world.piratesLeft <= 0 && !state.world.bossSpawned) {
-    state.world.bossSpawned = true;
-    const bossDef = BOSSES[def.boss];
-    const a = Math.atan2(state.ship.y, state.ship.x) + Math.PI;
-    const boss = makeBoss(def.boss, state.ship.x + Math.cos(a) * 700, state.ship.y + Math.sin(a) * 700);
-    state.enemies.push(boss);
-    addLog(log, `${bossDef.name} has found you — kill it to open the gate.`, 'alert');
-    playAlarm(audio);
-    toast(`${bossDef.name} INBOUND`);
+  const burned = updateShip(state.ship, input, dt, state.autopilotTarget);
+  state.fuel = Math.max(0, state.fuel - burned);
+  if (state.fuel < 15 && !state.warnedFuel) {
+    state.warnedFuel = true;
+    addLog(log, 'FUEL LOW — refuel at any station, 1 cr a unit.', 'alert');
+    toast('FUEL LOW — refuel at a station.');
   }
-  if (sectorCleared(state.world) && !state.world.gate.open) {
-    state.world.gate.open = true;
-    if (!state.gateAnnounced) {
-      state.gateAnnounced = true;
-      addLog(log, 'Sector clear — the warp gate is open. Press G at the gate.', 'found');
-      playBuy(audio);
-    }
-  }
-
-  // Salvage: hold E near an unstripped wreck and the beam does the work.
-  const wreck = nearestOf(state.world.wrecks, state.ship.x, state.ship.y, CONFIG.salvageRange, (w) => !w.stripped);
-  if (wreck && (input.salvage || state.autopilot)) {
-    if (state.salvage.target !== wreck) state.salvage = { target: wreck, progress: 0 };
-    state.salvage.progress += dt / CONFIG.salvageTime;
-    if (state.salvage.progress >= 1) {
-      const credits = Math.round(wreck.value * state.stats.salvage);
-      const parts = Math.round(wreck.parts * state.stats.salvage);
-      wreck.stripped = true;
-      state.salvage = { target: null, progress: 0 };
-      state.credits += credits;
-      state.parts += parts;
-      state.salvageTotal += 1;
-      addLog(log, `Stripped ${wreck.name} — found ${wreck.find}. +${credits} cr, +${parts} parts.`, 'found');
-      playSalvage(audio);
-      explode(state, wreck.x, wreck.y, '#8dff9e', 16, 140);
-      addFloater(state, wreck.x, wreck.y - 30, `+${credits} cr`, '#8dff9e');
-    }
-  } else if (state.salvage.target) {
-    state.salvage = { target: null, progress: 0 };
+  if (state.fuel > 30) state.warnedFuel = false;
+  if (state.fuel <= 0 && state.credits < 10 && Object.keys(state.cargo).length === 0 && !state.stranded) {
+    state.stranded = true;
+    addLog(log, 'STRANDED — no fuel, no credits, no cargo. The Reach keeps the Ledger.', 'alert');
+    endRun(false);
+    return;
   }
 
   // Camera eases onto the ship.
@@ -439,97 +612,42 @@ function update(dt) {
   updateHud();
 }
 
-function handleCombatEvent(ev) {
-  if (ev.type === 'kill') {
-    addLog(log, `Destroyed ${ev.enemy.name} — +${ev.credits} cr, ${ev.parts} parts drifting.`, 'found');
-    playExplosion(audio, false);
-    playCoin(audio);
-  } else if (ev.type === 'boss-kill') {
-    const boss = ev.enemy;
-    state.world.bossDefeated = true;
-    addLog(log, `${boss.name} DESTROYED — +${ev.credits} cr, ${ev.parts} parts. The gate opens.`, 'found');
-    playExplosion(audio, true);
-    if (boss.kind === 'karghul') { endRun(true); return; }
-  } else if (ev.type === 'player-hit' || ev.type === 'ram') {
-    playHit(audio);
-    if (ev.hullHit > 0) addLog(log, `Hull hit — ${ev.damage} damage, ${Math.round(state.ship.hull)} hull left.`, 'alert');
-  } else if (ev.type === 'asteroid') {
-    if (ev.hullHit > 0) addLog(log, 'Hull scrape on an asteroid — 4 hull lost. Mind the rocks.', 'alert');
-    playHit(audio);
-  } else if (ev.type === 'loot-credit' || ev.type === 'loot-part') {
-    playCoin(audio);
-  }
-}
-
 function updateHud() {
-  const ship = state.ship;
-  const hull = Math.round(ship.hull);
-  hud.hull.innerHTML = `HULL <b>${hull}/${ship.hullMax}</b>`;
-  hud.hull.className = 'stat' + (hull < 30 ? ' warn' : '');
-  const shield = Math.round(ship.shield);
-  hud.shield.innerHTML = `SHIELD <b>${shield}/${ship.shieldMax}</b>`;
-  const fuel = Math.round(ship.fuel);
-  hud.fuel.innerHTML = `FUEL <b>${fuel}</b>`;
-  hud.fuel.className = 'stat' + (fuel < 20 ? ' warn' : '');
-  hud.credits.innerHTML = `CREDITS <b>${state.credits}</b>`;
-  hud.parts.innerHTML = `PARTS <b>${state.parts}</b>`;
-  hud.sector.innerHTML = `SECTOR <b>${state.sector}/5</b> · ${state.world.def.name}`;
-  hud.crew.innerHTML = `CREW <b>${crewCount(state.crew)}/${state.crew.slots}</b>`;
-  hud.ship.innerHTML = `SHIP <b>${ship.name}</b> · ${WEAPONS[state.weaponTier].name}`;
+  state.netWorth = netWorth(state);
+  state.modulesBuilt = modulesBuilt(state);
+  state.treatiesSigned = treatiesSigned(state);
+  renderHud(state);
   renderLog(log, logEl);
-  const boss = state.enemies.find((e) => e.boss);
-  if (boss) {
-    bossBarEl.style.display = 'block';
-    bossBarEl.innerHTML = `<span>${boss.name}</span><div class="boss-fill" style="width:${boss.hpMax > 0 ? Math.max(0, (boss.hp / boss.hpMax) * 100) : 0}%"></div>`;
-  } else {
-    bossBarEl.style.display = 'none';
-  }
-  const nearWreck = nearestOf(state.world.wrecks, ship.x, ship.y, CONFIG.salvageRange + 80, (w) => !w.stripped);
-  const nearPod = nearestOf(state.world.pods, ship.x, ship.y, CONFIG.podRange + 60, (p) => !p.rescued);
-  const station = nearestStation();
-  const target = boss || nearestOf(state.enemies, ship.x, ship.y, 3000) || nearWreck || nearPod || station;
-  if (target) {
-    const isStation = !!station && target === station;
-    panelTitle.textContent = boss ? 'BOSS' : (isStation ? 'STATION' : (nearWreck && target === nearWreck ? 'WRECK' : (nearPod && target === nearPod ? 'ESCAPE POD' : 'HOSTILE')));
-    const d = Math.round(Math.hypot(target.x - ship.x, target.y - ship.y));
-    let body = `<p><b>${target.name || target.kind || 'Target'}</b> — ${d}m away</p>`;
-    if (boss) body += `<p>${boss.hp} / ${boss.hpMax} hull. ${boss.behavior === 'radial' ? 'Radial bursts — keep moving.' : boss.behavior === 'spawn' ? 'It sings drones into being.' : 'Aimed barrages — strafe between volleys.'}</p>`;
-    else if (target.hp !== undefined) body += `<p>${target.name} — ${target.hp} hull. Reward ${target.reward} cr + ${target.parts} parts.</p>`;
-    else if (nearWreck && target === nearWreck) body += `<p>${target.find} inside. Hold <b>E</b> within ${CONFIG.salvageRange}m to strip it.</p>`;
-    else if (nearPod && target === nearPod) body += `<p>A survivor is aboard. Press <b>E</b> to rescue them to your crew.</p>`;
-    else if (isStation) body += `<p>${target.blurb}</p><p>Press <b>F</b> to dock — shop, shipyard, hiring, refuel.</p>`;
-    body += `<p>Pirates left in sector: <b>${state.world.piratesLeft}</b> · Kills: <b>${state.kills}</b></p>`;
-    if (state.crew.members.length) {
-      body += `<p>Crew: <b>${state.crew.members.map((m) => `${m.name.split(' ')[0]} (${m.role})`).join(', ')}</b></p>`;
-    }
-    panelBody.innerHTML = body;
-  }
-  statusEl.textContent = `Hull ${hull}, shield ${shield}, fuel ${fuel}, credits ${state.credits}, sector ${state.sector} of 5, ${crewCount(state.crew)} crew.`;
+  statusEl.textContent = `Credits ${state.credits}, net worth ${state.netWorth}, fuel ${Math.floor(state.fuel)}, day ${state.day} of ${state.maxDays}, cargo ${cargoUsed(state)}/${holdMax(state)}.`;
 }
 
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - (frame.last || now)) / 1000 || 0.016);
   frame.last = now;
-  // Screenshot setups are frozen tableaux: the loop must not drift the ship
-  // or finish the salvage before the screenshot is taken.
+  // Screenshot setups are frozen tableaux: the loop must not drift the
+  // ship or advance a day before the screenshot is taken.
   if (!shot) update(dt);
   drawScene(ctx, canvas.width, canvas.height, state);
   if (state.mode === 'title') {
-    bannerEl.innerHTML = `<h1>VOID REAPERS</h1><p>Hunt pirates. Strip wrecks. Crew the Rim. — 5 sectors · 6 hulls · 3 bosses · 24 upgrades</p><p class="keys">WASD / arrows — thrust · mouse — aim · click / Space — fire · E — salvage / rescue · F — dock · G — gate · P — pause · M — mute</p><p class="keys">Click or press Enter to launch · Press A for autopilot demo</p>`;
+    showBanner(`<h1>STARLIGHT BAZAAR</h1><p>Trade the Reach. Charm the factions. Build the market. — 5 stations · 3 factions · 6 goods · 30 days</p><p class="keys">WASD — thrust · click a station to fly there · J — jump · F — dock &amp; trade · D — diplomacy · B — build · E — search</p><p class="keys">Click or press Enter to launch · Press A for autopilot demo</p>`);
   }
 }
 
 if (shot) {
   state.mode = 'playing';
-  bannerEl.innerHTML = '';
+  hideBanner();
   const camBefore = { x: state.camera.x, y: state.camera.y };
   applyShot(state, shot, seed);
-  // A shot may place its own camera (title keeps the ship off the banner);
-  // otherwise centre on the ship.
+  // A shot may place its own camera; otherwise centre on the ship.
   if (state.camera.x === camBefore.x && state.camera.y === camBefore.y) {
     state.camera = { x: state.ship.x, y: state.ship.y };
   }
+  // Trade/diplomacy/build shots open their panel so the screenshot
+  // shows the numbers the judge reads, not just the map.
+  if (state.panelMode === 'trade' && state.docked) renderTrade(state, state.docked, onPanelAction);
+  else if (state.panelMode === 'diplomacy') renderDiplomacy(state, onPanelAction);
+  else if (state.panelMode === 'build') renderBuild(state, onPanelAction);
   updateHud();
 }
 if (demo && !shot) {
@@ -537,5 +655,5 @@ if (demo && !shot) {
   startGame();
 }
 // Debug hook for headless playtests only: ?debug=1 exposes the run state.
-if (params.get('debug') === '1') window.__voidReapers = state;
+if (params.get('debug') === '1') window.__starlightBazaar = state;
 requestAnimationFrame(frame);

@@ -1,4 +1,4 @@
-// VOID REAPERS — hand-in program (Node 22, standard library only).
+// STARLIGHT BAZAAR (v3) — hand-in program (Node 22, standard library only).
 // Copies game/ and screenshots/ from beside this file to /output and writes
 // /output/dossier.json with the vendored make.fun library, exactly as the
 // kit's starter does. Outside the grader, MAKEFUN_OUTPUT_DIR stands in
